@@ -75,6 +75,7 @@ route.suggested_method()
 
 ### Context
 
+<!-- fmt:off -->
 ```python
 ctx.app
 ctx.config
@@ -145,6 +146,7 @@ await ctx.req.upload('name')
 async for upload in ctx.req.files(): ...
 async for chunk in ctx.req: ...
 ```
+<!-- fmt:on -->
 
 ### Response
 
