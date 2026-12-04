@@ -95,6 +95,31 @@ def test_login(t):
     t.reset_session().get_ok('/protected').status_is(302)
 ```
 
+### Redirects
+
+Redirects are not followed by default, so they can be tested like any other response. To follow them, create the test
+user-agent yourself with `max_redirects`.
+
+```python
+from mojolicious import TestUserAgent
+
+
+def test_redirects():
+    with app.test_ua() as t:
+        t.get_ok('/old').status_is(302).header_like('Location', r'/new$')
+    with TestUserAgent(app, max_redirects=3) as t:
+        t.get_ok('/old').status_is(200).text_is('h1', 'New')
+```
+
+### Cookies
+
+Cookies sent by your application can be tested like any other header.
+
+```python
+def test_cookies(t):
+    t.get_ok('/theme/dark').header_like('Set-Cookie', r'^theme=dark;')
+```
+
 ### Form Validation and CSRF Protection
 
 Forms with a CSRF token can be tested by extracting the token from the form first.
@@ -172,6 +197,42 @@ fixture of pytest.
 def test_errors(t, caplog):
     t.get_ok('/boom').status_is(500).body_like(r'ValueError')
     assert 'Server error' in caplog.text
+```
+
+### Configuration
+
+Tests often need a different configuration, like a separate database. Since the application gets imported by your
+tests, set the `MOJO_CONFIG` environment variable in a `conftest.py` file, which pytest loads before your tests.
+
+```python
+# tests/conftest.py
+import os
+from pathlib import Path
+
+os.environ['MOJO_CONFIG'] = str(Path(__file__).parent / 'test.toml')
+```
+
+### Extending the Test User-Agent
+
+Custom assertions are just methods in a subclass of the test user-agent, they should return the test user-agent, so
+they can be chained. Assertions in a `conftest.py` file also get detailed failure messages from pytest.
+
+```python
+from urllib.parse import urlsplit
+
+from mojolicious import TestUserAgent
+
+
+class MyTestUserAgent(TestUserAgent):
+    def redirects_to(self, path):
+        assert self.res.is_redirect, 'redirect'
+        assert urlsplit(self.res.get('Location') or '').path == path, f'redirect to {path}'
+        return self
+
+
+def test_login():
+    with MyTestUserAgent(app) as t:
+        t.post_ok('/login', form={'user': 'sri', 'pass': 'secr3t'}).redirects_to('/protected')
 ```
 
 ## More

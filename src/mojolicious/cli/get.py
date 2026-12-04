@@ -1,11 +1,15 @@
 """Perform an HTTP request against the application or any URL."""
 
 import argparse
+import json
 import sys
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from mojolicious.dom import DOM
 from mojolicious.user_agent import UserAgent
 from mojolicious.user_agent.test import TestServer
+from mojolicious.util import json_pointer
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -13,9 +17,17 @@ if TYPE_CHECKING:
 description = 'Perform HTTP request'
 
 
-async def run(app: 'App', args: list[str]) -> None:
-    """Perform a request, relative URLs go to the application, and print the response or extract elements with a CSS
-    selector."""
+async def run(app: 'App | None', args: list[str]) -> None:
+    """Perform a request, relative URLs go to the application, and print the response or extract parts of it with a
+    CSS selector or JSON Pointer. Without an application, URLs without a scheme default to HTTPS.
+
+    Examples::
+
+        $ python app.py get /
+        $ mojolicious get mojolicious.org 'head > title' text
+        $ mojolicious get mojolicious.org a attr href
+        $ mojolicious get fastapi.metacpan.org/v1/author/SRI /name
+    """
     p = argparse.ArgumentParser(prog='get', description=description)
     p.add_argument('-b', '--body', help='Content to send with request')
     p.add_argument('-H', '--header', action='append', default=[], help='Additional HTTP header, like "Accept: */*"')
@@ -24,8 +36,12 @@ async def run(app: 'App', args: list[str]) -> None:
     p.add_argument('-v', '--verbose', action='store_true', help='Print response status and headers to STDERR')
     p.add_argument('-X', '--method', default='GET', help='HTTP method to use, defaults to "GET"')
     p.add_argument('url', help='Absolute URL or path relative to the application')
-    p.add_argument('selector', nargs='?', help='CSS selector to extract elements from HTML responses')
+    p.add_argument('selector', nargs='?', help='CSS selector for HTML responses, or JSON Pointer for JSON responses')
+    p.add_argument('extract', nargs='*', metavar='text|all|attr NAME',
+                   help='Print the text, all text, or an attribute of elements, instead of the elements')  # fmt: skip
     options = p.parse_args(args)
+    if (extractor := _extractor(options.extract)) is None:
+        p.error(f'unknown extractor "{" ".join(options.extract)}"')
 
     headers = dict(header.split(':', 1) for header in options.header)
     headers = {name.strip(): value.strip() for name, value in headers.items()}
@@ -33,7 +49,9 @@ async def run(app: 'App', args: list[str]) -> None:
 
     server = None
     url: str = options.url
-    if '://' not in url:
+    if '://' not in url and app is None:
+        url = 'https://' + url
+    elif '://' not in url and app is not None:
         server = TestServer(app)
         server.start()
         url = server.url + ('/' + url.lstrip('/'))
@@ -46,13 +64,17 @@ async def run(app: 'App', args: list[str]) -> None:
         if server is not None:
             server.stop()
 
-    if options.selector is None:
+    selector: str | None = options.selector
+    if selector is None:
         sys.stdout.buffer.write(body)
-        return
-    from mojolicious.dom import DOM
-
-    for element in DOM(body.decode(errors='replace')).find(options.selector):
-        print(element)
+    elif selector.startswith('/'):
+        exists, value = json_pointer(json.loads(body), selector)
+        if exists:
+            print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+    else:
+        for element in DOM(body.decode(errors='replace')).find(selector):
+            if (value := extractor(element)) is not None:
+                print(value)
 
 
 async def _request(
@@ -64,3 +86,17 @@ async def _request(
             print(f'HTTP/{res.http_version.removeprefix("HTTP/")} {res.status} {res.status_message}', file=sys.stderr)
             print(str(res.headers), end='', file=sys.stderr)
         return await res.buffer()
+
+
+def _extractor(extract: list[str]) -> Callable[[DOM], str | None] | None:
+    match extract:
+        case []:
+            return str
+        case ['text']:
+            return lambda element: element.text()
+        case ['all']:
+            return lambda element: element.text(recursive=True)
+        case ['attr', name]:
+            return lambda element: element.attr.get(name)
+        case _:
+            return None

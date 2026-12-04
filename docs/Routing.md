@@ -83,12 +83,19 @@ If an action does not render a response itself, the view `controller/action` wil
 ### Stash
 
 Default values for the stash can be passed to `to()` as keyword arguments, placeholder values are merged on top.
+Application wide defaults can be set with `app.defaults`.
 
 ```python
 @app.get('/bye').to(name='mojo.py')
 async def bye(ctx):
     await ctx.render(text=f'Bye from {ctx.stash["name"]}.')
 ```
+
+### Special Stash Values
+
+The stash values `controller`, `action`, and `ext` are used by the router and renderer to select actions, views, and
+formats, so don't use them for other data. In views, the names `ctx`, `stash`, `content`, and `view` are reserved for
+special variables, so stash values with these names are only available through `stash`.
 
 ### Optional Placeholders
 
@@ -192,6 +199,9 @@ async def show_user(ctx):
 Decorated routes are named after their function automatically, all other routes get a default name derived from their
 path, like `foo_bar` for `/foo/bar`. The name `current` is reserved for the current route.
 
+Paths can contain any Unicode characters, and generated URLs are escaped automatically, so placeholder values with
+characters like `?`, `#`, or `%` are safe to use.
+
 ### Nested Routes
 
 ```python
@@ -231,6 +241,8 @@ app.router.add_condition('cookie', has_cookie)
 app.get('/welcome').requires('cookie', 'user').to('foo#welcome')
 ```
 
+Reusable conditions are best shipped as [plugins](Cookbook.md#plugins) that call `app.router.add_condition()`.
+
 ### Hooks
 
 Hooks run at specific points during the request lifecycle, returning `True` from a `dispatch:before` or
@@ -258,6 +270,17 @@ async def maintenance(ctx):
 | `command:before` | `app, args` | Before a command runs, return `True` to prevent it |
 | `command:init` | `app, args` | After commands have been loaded |
 | `command:after` | `app, args` | After a command has run |
+
+### Catch-All Route
+
+Since routes are matched in the order they were defined, a wildcard placeholder with a default value at the very end
+matches every request that no other route could handle, which is great for custom not found pages.
+
+```python
+@app.any('/*whatever').to(whatever='')
+async def catch_all(ctx):
+    await ctx.render(text=f'Nothing to see at /{ctx.stash["whatever"]}.', status=404)
+```
 
 ### Mount
 

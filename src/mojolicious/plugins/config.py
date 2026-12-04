@@ -15,24 +15,25 @@ if TYPE_CHECKING:
 type Loader = Callable[[str], Any]
 
 
-def toml_config(app: 'App', /, *, file: str | Path = 'config.toml') -> dict[str, Any]:
+def toml_config(app: 'App', /, *, file: str | Path | None = None) -> dict[str, Any]:
     """Load a TOML config file from the application home directory, and a mode specific one like
-    `config.development.toml` if it exists.
+    `config.development.toml` if it exists. The file defaults to the value of the `MOJO_CONFIG` environment variable,
+    or `config.toml`.
 
     >>> app.plugin(toml_config)
     >>> app.secrets = app.config['secrets']
     """
-    return _load(app, Path(file), tomllib.loads)
+    return _load(app, file, 'config.toml', tomllib.loads)
 
 
-def json_config(app: 'App', /, *, file: str | Path = 'config.json') -> dict[str, Any]:
-    """Load a JSON config file, works just like `toml_config`."""
-    return _load(app, Path(file), json.loads)
+def json_config(app: 'App', /, *, file: str | Path | None = None) -> dict[str, Any]:
+    """Load a JSON config file, works just like `toml_config`, but defaults to `config.json`."""
+    return _load(app, file, 'config.json', json.loads)
 
 
-def yaml_config(app: 'App', /, *, file: str | Path = 'config.yml') -> dict[str, Any]:
-    """Load a YAML config file, works just like `toml_config`."""
-    return _load(app, Path(file), yaml.safe_load)
+def yaml_config(app: 'App', /, *, file: str | Path | None = None) -> dict[str, Any]:
+    """Load a YAML config file, works just like `toml_config`, but defaults to `config.yml`."""
+    return _load(app, file, 'config.yml', yaml.safe_load)
 
 
 def env_config(app: 'App', /, *, prefix: str) -> dict[str, Any]:
@@ -62,8 +63,8 @@ def env_config(app: 'App', /, *, prefix: str) -> dict[str, Any]:
     return app.config
 
 
-def _load(app: 'App', file: Path, loader: Loader) -> dict[str, Any]:
-    path = file if file.is_absolute() else app.home / file
+def _load(app: 'App', file: str | Path | None, default: str, loader: Loader) -> dict[str, Any]:
+    path = app.home / (file or os.environ.get('MOJO_CONFIG') or default)
     app.config.update(loader(path.read_text()) or {})
     mode_path = path.with_name(f'{path.stem}.{app.mode}{path.suffix}')
     if mode_path.is_file():

@@ -141,6 +141,15 @@ def add_token(ua, options):
 ua.add_hook('request', add_token)
 ```
 
+### Command Line
+
+The `mojolicious get` command uses the user-agent to perform requests from the command line, and can extract data
+with CSS selectors or JSON Pointers, see the [Cookbook](Cookbook.md#command-line) for more examples.
+
+```
+$ mojolicious get mojolicious.org 'head > title' text
+```
+
 ## DOM
 
 The HTML/XML parser with CSS selector support is built right in. It is very relaxed and handles all kinds of broken

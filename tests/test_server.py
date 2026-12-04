@@ -179,6 +179,27 @@ class TestServer:
         assert process.returncode == 1
         assert 'Only one location can be used with --reload or --workers' in err
 
+    def test_root_path(self, tmp_path: Path):
+        port = free_port()
+        extra = "@app.get('/url')\nasync def url(ctx):\n    await ctx.render(text=ctx.url_for('index'))\n"
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', '--root-path', '/myapp', extra=extra)
+        try:
+            wait_for(lambda: port_open(port))
+
+            async def request() -> str:
+                async with UserAgent() as ua:
+                    return await (await ua.get(f'http://127.0.0.1:{port}/url')).text()
+
+            assert asyncio.run(request()) == '/myapp/'
+        finally:
+            stop(process)
+
+    def test_requests_need_workers(self, tmp_path: Path):
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{free_port()}', '--requests', '100')
+        _, err = process.communicate(timeout=15)
+        assert process.returncode == 1
+        assert '--requests can only be used with --workers' in err
+
     def test_startup_error(self, tmp_path: Path):
         extra = "@app.on_start\nasync def fail(app):\n    raise RuntimeError('Database is down')\n"
         process = start(tmp_path, '-l', f'http://127.0.0.1:{free_port()}', extra=extra)

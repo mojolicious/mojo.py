@@ -98,7 +98,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('-l', '--listen', action='append', metavar='URL',
                    help='One or more locations to listen on, defaults to "http://*:3000"')  # fmt: skip
     p.add_argument('-L', '--level', choices=list(LEVELS), help='Log level for the application')
-    p.add_argument('-p', '--proxy', action='store_true', help='Trust X-Forwarded-* headers from any reverse proxy')
+    p.add_argument('-p', '--proxy', action='store_true', help='Trust X-Forwarded-For and X-Forwarded-Proto headers')
+    p.add_argument('--root-path', default='', metavar='PATH',
+                   help='Path prefix the application is served under by a reverse proxy, like "/myapp"')  # fmt: skip
     p.add_argument('-r', '--reload', action='store_true', help='Restart the server when files change')
     p.add_argument('-w', '--workers', type=int, default=1, help='Number of worker processes')
     p.add_argument('--requests', type=int, metavar='N', help='Maximum number of requests per worker before restarting')
@@ -118,11 +120,15 @@ async def run(app: 'App', args: list[str]) -> None:
         listen = [Listen.parse(url) for url in options.listen or ['http://*:3000']]
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    # Without a supervisor process the server would just stop after the last request
+    if options.requests is not None and options.workers < 2:
+        raise SystemExit('--requests can only be used with --workers')
 
     settings: dict[str, Any] = {
         'forwarded_allow_ips': '*' if options.proxy else None,
         'limit_max_requests': options.requests,
         'log_level': 'warning',
+        'root_path': options.root_path,
         'timeout_graceful_shutdown': options.graceful_timeout,
         'timeout_keep_alive': options.keep_alive_timeout,
         'ws': 'websockets-sansio',

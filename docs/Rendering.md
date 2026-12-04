@@ -159,7 +159,9 @@ if ctx.is_fresh(etag='abc321'):
 ### Static Assets
 
 Assets with checksums in their file names, like `public/assets/app.ab1234cd.js`, are indexed automatically and can be
-referenced by their short name. Assets named like `app.development.js` take precedence during development.
+referenced by their short name. Assets named like `app.development.js` always take precedence over assets with
+checksums, that way your bundler can just overwrite them during development, and you don't have to delete old assets
+every time they are rebuilt with a different checksum.
 
 ```html+jinja
 {{ tags.asset('app.js') }}
@@ -228,6 +230,26 @@ Content sections for layouts can be filled with `ctx.content_for()` and a Jinja 
 
 All Jinja features like `{% include %}`, `{% extends %}`, and macros work as well, with names relative to the view
 directories, like `{% include 'partials/menu.html.jinja' %}`.
+
+### Reusable Template Blocks
+
+Jinja macros are great for reusable snippets of markup, use `with context` when importing them, so they can use
+helpers too.
+
+```html+jinja
+{# views/macros.html.jinja #}
+{% macro user_card(user) %}
+  <div class="user">{{ tags.link_to('show_user', user.name, values={'id': user.id}) }}</div>
+{% endmacro %}
+```
+
+```html+jinja
+{# views/users/list.html.jinja #}
+{% import 'macros.html.jinja' as macros with context %}
+{% for user in users %}
+  {{ macros.user_card(user) }}
+{% endfor %}
+```
 
 ### Helpers
 
@@ -325,8 +347,43 @@ async def login(ctx):
 | `size(min, max)` | Value length, or upload size, needs to be within the range |
 | `upload()` | Value needs to be a file upload |
 
-The filters `trim`, `not_empty`, and `comma_separated` can be used with `required()` and `optional()`. Custom checks
-and filters are added with `app.validator.add_check()` and `app.validator.add_filter()`.
+The filters `trim`, `not_empty`, and `comma_separated` can be used with `required()` and `optional()`.
+
+### Cross-Site Request Forgery
+
+CSRF is a very common attack on web applications that trick your logged in users to submit forms they did not intend
+to send. All you have to do to protect your users is to add `tags.csrf_field()` to your forms, and validate the token
+with `csrf_protect()`. The token is stored in the session.
+
+```python
+@app.post('/transfer')
+async def transfer(ctx):
+    v = await ctx.validation()
+    if v.csrf_protect().has_error('csrf_token'):
+        return await ctx.render(text='Bad CSRF token!', status=403)
+    await ctx.render(text='Money transferred.')
+```
+
+### Adding Form Validation Checks
+
+Checks get the validation object, the name of the field, the value, and additional arguments, and return `True` if
+the value is valid. Filters get the value and return a new value.
+
+```python
+def palindrome(v, name, value):
+    return value == value[::-1]
+
+
+app.validator.add_check('palindrome', palindrome)
+app.validator.add_filter('lower', lambda value: value.lower())
+
+
+@app.post('/word')
+async def word(ctx):
+    v = await ctx.validation()
+    v.required('word', 'trim', 'lower').check('palindrome')
+    await ctx.render(text='Invalid word.' if v.has_error() else 'Valid word.')
+```
 
 ## Advanced
 
@@ -361,10 +418,49 @@ ctx.finish_sse()
 
 The `finish` event of the context fires when the client disconnects.
 
+### Post-Processing Responses
+
+The `send:before` hook runs right before every response is sent, including static files, which makes it the right
+place for headers that every response needs.
+
+```python
+@app.hook('send:before')
+async def security_headers(ctx, body):
+    ctx.res.set('X-Content-Type-Options', 'nosniff')
+```
+
+Returning a value from the hook replaces the response body.
+
 ### Compression
 
 Dynamically generated content of at least 860 bytes is gzip compressed automatically if the client supports it. This
 can be changed with `app.renderer.auto_compress` and `app.renderer.min_compress_size`.
+
+### Customizing Jinja
+
+The Jinja environment is available as `app.renderer.engines['jinja'].env`, and can be customized before the first
+template gets rendered, for example to remove the whitespace around block tags, or to change the template syntax.
+
+```python
+env = app.renderer.engines['jinja'].env
+env.trim_blocks = True
+env.lstrip_blocks = True
+```
+
+### Plugins with Views and Static Files
+
+Plugins can bring their own views and static files, by adding their directories to `app.renderer.view_paths` and
+`app.static.public_paths`.
+
+```python
+from pathlib import Path
+
+
+def admin_plugin(app, /):
+    directory = Path(__file__).parent
+    app.renderer.view_paths.append(directory / 'views')
+    app.static.public_paths.append(directory / 'public')
+```
 
 ### Adding Your Favorite Template System
 

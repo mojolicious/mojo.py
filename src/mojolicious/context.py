@@ -313,7 +313,7 @@ class Context(EventEmitter):
             if self.plan is None:
                 raise LookupError('No current route to generate URL for')
             path, websocket = self.plan.render(values)
-            return self._url_for_path(path, websocket, absolute, fragment, query)
+            return self._url_for_path(_escape_path(path), websocket, absolute, fragment, query)
         if target.startswith('/'):
             return self._url_for_path(target, False, absolute, fragment, query)
         if _is_absolute(target):
@@ -321,7 +321,7 @@ class Context(EventEmitter):
 
         if (route := self.app.router.lookup(target)) is None:
             raise LookupError(f'No route "{target}" to generate URL for')
-        return self._url_for_path(route.render(values), route.has_websocket(), absolute, fragment, query)
+        return self._url_for_path(_escape_path(route.render(values)), route.has_websocket(), absolute, fragment, query)
 
     def url_for_asset(self, path: str, *, absolute: bool = False) -> str:
         """Generate a URL for a static asset with a checksum in its name."""
@@ -428,6 +428,11 @@ class Flash:
 async def _drain(queue: asyncio.Queue[bytes | None]) -> AsyncIterator[bytes]:
     while (chunk := await queue.get()) is not None:
         yield chunk
+
+
+def _escape_path(path: str) -> str:
+    # Placeholder values are text, characters like "?", "#" or "%" must not change the meaning of the URL
+    return quote(path, safe="/!$&'()*+,;=:@")
 
 
 def _is_absolute(url: str) -> bool:

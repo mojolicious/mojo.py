@@ -28,6 +28,18 @@ class TestConfig:
         app.plugin(yaml_config, file='my.yml')
         assert app.config == {'json': True, 'yaml': True}
 
+    def test_mojo_config(self, tmp_path: Path, monkeypatch):
+        (tmp_path / 'config.toml').write_text('name = "default"\n')
+        (tmp_path / 'test.toml').write_text('name = "test"\n')
+        (tmp_path / 'test.testing.toml').write_text('mode = "testing"\n')
+        (tmp_path / 'explicit.toml').write_text('name = "explicit"\n')
+
+        monkeypatch.setenv('MOJO_CONFIG', 'test.toml')
+        assert App(home=tmp_path, mode='testing').plugin(toml_config) == {'name': 'test', 'mode': 'testing'}
+        monkeypatch.setenv('MOJO_CONFIG', str(tmp_path / 'test.toml'))
+        assert App(home=tmp_path).plugin(toml_config) == {'name': 'test'}
+        assert App(home=tmp_path).plugin(toml_config, file='explicit.toml') == {'name': 'explicit'}
+
     def test_missing_file(self, tmp_path: Path):
         with pytest.raises(FileNotFoundError):
             App(home=tmp_path).plugin(toml_config)

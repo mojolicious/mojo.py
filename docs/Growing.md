@@ -19,6 +19,24 @@ Input -> | Controller | -> | Model | -> | View | -> Output
 In mojo.py, controllers are modules with action functions, views are Jinja templates, and models are whatever you
 want them to be, stored in `app.models` and initialized during startup.
 
+### REpresentational State Transfer
+
+REST is a software architectural style for distributed hypermedia systems such as the web. When you open a URL like
+`https://mojolicious.org/foo` in your browser, you are asking the web server for the HTML representation of the
+`/foo` resource. The same resource can have many representations, like HTML for browsers and JSON for API clients,
+which is what content negotiation with `ctx.respond_to()` is for.
+
+```
++--------+                                 +--------+
+|        | -> GET /foo ------------------> |        |
+| Client |                                 | Server |
+|        | <- 200 OK, HTML representation  |        |
++--------+                                 +--------+
+```
+
+Since HTTP is stateless, all state lives either in the resources on the server, or in the client, which is where
+sessions come in.
+
 ### Sessions
 
 HTTP is a stateless protocol, cookie-based sessions are the easiest way to keep state between requests. They are signed
@@ -101,6 +119,7 @@ $ mojolicious create-full-app
   [write] views/layouts/default.html.jinja
   [write] views/example/welcome.html.jinja
   [write] public/index.html
+  [write] public/assets/.keep
   [write] tests/test_example.py
   [write] pyproject.toml
 ```

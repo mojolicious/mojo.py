@@ -16,6 +16,7 @@ from mojolicious.websocket import WebSocket
 
 if TYPE_CHECKING:
     from mojolicious.app import App
+    from mojolicious.context import Context
 
 type Scope = MutableMapping[str, Any]
 type Message = MutableMapping[str, Any]
@@ -44,7 +45,7 @@ async def handle(app: 'App', scope: Scope, receive: Receive, send: Send) -> None
 
 
 async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
-    streams: list[asyncio.Task[None]] = []
+    streams: list[tuple[asyncio.Task[None], asyncio.Task[None]]] = []
 
     async def sender(res: ServerResponse, body: ResponseBody) -> None:
         # The server closes the connection right after responses that leave the request body unread, so read a
@@ -52,7 +53,12 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
         await _drain(request_body)
         if isinstance(body, AsyncIterable):
             await send(_response_start(res, None))
-            streams.append(asyncio.create_task(_stream(body, send, scope['method'] == 'HEAD')))
+            stream = asyncio.create_task(_stream(body, send, scope['method'] == 'HEAD'))
+            # Actions that are still running, like loops writing Server-Sent Events, get cancelled when the client
+            # disconnects
+            watcher = asyncio.create_task(_wait_disconnect(receive))
+            watcher.add_done_callback(lambda task: task.cancelled() or handler.cancel())
+            streams.append((stream, watcher))
             return
         content = body.encode() if isinstance(body, str) else (body or b'')
         await send(_response_start(res, content))
@@ -62,18 +68,16 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
     request_body = _body(receive)
     req = _request(scope, request_body, is_websocket=False)
     ctx = app.new_context(req, ServerResponse(sender))
+    handler = asyncio.create_task(_handle_request(app, ctx))
     try:
-        await app.handle_request(ctx)
-    except Exception as error:
-        if ctx.res.is_sent:
-            ctx.log.exception('Exception after response has been sent')
-        else:
-            await ctx.exception(error)
+        await asyncio.wait([handler])
+    except asyncio.CancelledError:
+        handler.cancel()
+        raise
 
     if streams:
         # Wait for streaming responses to finish, or for the client to disconnect
-        watcher = asyncio.create_task(_wait_disconnect(receive))
-        stream = streams[0]
+        stream, watcher = streams[0]
         await asyncio.wait([stream, watcher], return_when=asyncio.FIRST_COMPLETED)
         for task in (stream, watcher):
             if not task.done():
@@ -131,6 +135,16 @@ async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> 
     elif not denied:
         await res.status(404).send()
     await ctx.emit('finish')
+
+
+async def _handle_request(app: 'App', ctx: 'Context') -> None:
+    try:
+        await app.handle_request(ctx)
+    except Exception as error:
+        if ctx.res.is_sent:
+            ctx.log.exception('Exception after response has been sent')
+        else:
+            await ctx.exception(error)
 
 
 async def _lifespan(app: 'App', receive: Receive, send: Send) -> None:

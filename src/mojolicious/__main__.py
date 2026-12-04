@@ -1,6 +1,7 @@
-"""The `mojolicious` command, to generate new applications and plugins."""
+"""The `mojolicious` command, to generate new applications and plugins, and to perform HTTP requests."""
 
 import argparse
+import asyncio
 import re
 import secrets
 import sys
@@ -180,6 +181,13 @@ build-backend = "hatchling.build"
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the `mojolicious` command."""
+    argv = sys.argv[1:] if argv is None else argv
+    # The get command has its own argument parser
+    if argv[:1] == ['get']:
+        from mojolicious.cli import get
+
+        return asyncio.run(get.run(None, argv[1:]))
+
     parser = argparse.ArgumentParser(prog='mojolicious', description='The mojo.py real-time web framework')
     commands = parser.add_subparsers(dest='command', metavar='COMMAND')
     lite = commands.add_parser('create-lite-app', help='Create a single file application')
@@ -187,6 +195,7 @@ def main(argv: list[str] | None = None) -> None:
     commands.add_parser('create-full-app', help='Create a well-structured application in the current directory')
     plugin = commands.add_parser('create-plugin', help='Create a plugin in a new directory')
     plugin.add_argument('name', nargs='?', default='mojolicious-plugin-myplugin', help='Distribution name')
+    commands.add_parser('get', help='Perform HTTP request', add_help=False)
     commands.add_parser('version', help='Show the version of mojo.py')
     options = parser.parse_args(argv)
 

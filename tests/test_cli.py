@@ -14,10 +14,14 @@ def app():
 
     @app.get('/')
     async def index(ctx):
-        await ctx.render(inline='<h1>Hello CLI!</h1><p class="a">One</p><p>Two</p>')
+        await ctx.render(inline='<h1>Hello CLI!</h1><p class="a">One</p><p>Two <b>Three</b></p>')
 
     admin = app.under('/admin')
     admin.websocket('/ws').name('ws')
+
+    @app.get('/json')
+    async def data(ctx):
+        await ctx.render(json={'name': 'Sara', 'roles': ['admin', 'ünicode'], 'id': 23})
 
     @app.cli.command('custom', description='Custom command')
     def custom(app, args):
@@ -51,6 +55,7 @@ def test_routes(app, capsys):
     assert lines[0].split() == ['/', 'GET', 'index']
     assert lines[1].split() == ['/admin', '*', 'admin']
     assert lines[2].split() == ['+/ws', '*', '(WebSocket)', 'ws']
+    assert lines[3].split() == ['/json', 'GET', 'data']
     app.start('routes', '-v')
     assert capsys.readouterr().out.splitlines()[1].split()[-1] == '/admin'
 
@@ -58,15 +63,38 @@ def test_routes(app, capsys):
 def test_eval(app, capsys):
     app.start('eval', '-v', 'x = 21\nx * 2')
     assert capsys.readouterr().out == '42\n'
-    app.start('eval', '-v', 'len((await app.ua.get("http://127.0.0.1:1")).headers) if False else app.mode')
+    app.start('eval', '-v', 'import asyncio\nawait asyncio.sleep(0, result=app.mode)')
     assert capsys.readouterr().out == "'development'\n"
 
 
 def test_get(app, capsys):
     app.start('get', '/')
-    assert capsys.readouterr().out == '<h1>Hello CLI!</h1><p class="a">One</p><p>Two</p>'
+    assert capsys.readouterr().out == '<h1>Hello CLI!</h1><p class="a">One</p><p>Two <b>Three</b></p>'
     app.start('get', '/', 'p')
-    assert capsys.readouterr().out == '<p class="a">One</p>\n<p>Two</p>\n'
+    assert capsys.readouterr().out == '<p class="a">One</p>\n<p>Two <b>Three</b></p>\n'
+    app.start('get', '/', 'p', 'text')
+    assert capsys.readouterr().out == 'One\nTwo \n'
+    app.start('get', '/', 'p', 'all')
+    assert capsys.readouterr().out == 'One\nTwo Three\n'
+    app.start('get', '/', 'p', 'attr', 'class')
+    assert capsys.readouterr().out == 'a\n'
+
+
+def test_get_json_pointer(app, capsys):
+    app.start('get', '/json', '/name')
+    assert capsys.readouterr().out == 'Sara\n'
+    app.start('get', '/json', '/roles')
+    assert capsys.readouterr().out == '["admin", "ünicode"]\n'
+    app.start('get', '/json', '/id')
+    assert capsys.readouterr().out == '23\n'
+    app.start('get', '/json', '/missing')
+    assert capsys.readouterr().out == ''
+
+
+def test_get_unknown_extractor(app, capsys):
+    with pytest.raises(SystemExit):
+        app.start('get', '/', 'p', 'html')
+    assert 'unknown extractor "html"' in capsys.readouterr().err
 
 
 def test_version(app, capsys):
@@ -131,6 +159,25 @@ def test_get_verbose_and_absolute(capsys):
     captured = capsys.readouterr()
     assert captured.out == 'Backend'
     assert 'HTTP/1.1 200 OK' in captured.err
+
+
+def test_mojolicious_get(app, capsys, monkeypatch):
+    with app.test_ua() as t:
+        main(['get', t.url + '/', 'h1', 'text'])
+    assert capsys.readouterr().out == 'Hello CLI!\n'
+
+    # URLs without a scheme default to HTTPS
+    from mojolicious.cli import get
+
+    urls = []
+
+    async def request(method, url, *args):
+        urls.append(url)
+        return b'{}'
+
+    monkeypatch.setattr(get, '_request', request)
+    main(['get', 'mojolicious.org/foo'])
+    assert urls == ['https://mojolicious.org/foo']
 
 
 def test_mojolicious_command(capsys):

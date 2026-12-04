@@ -204,7 +204,7 @@ class TestRequests:
         t.query_ok('/method').body_is('QUERY')
 
     def test_iri(self, t):
-        t.get_ok('/☃').status_is(200).body_is('Snowman /☃')
+        t.get_ok('/☃').status_is(200).body_is('Snowman /%E2%98%83')
 
 
 class TestLimits:

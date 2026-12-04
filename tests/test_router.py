@@ -80,6 +80,13 @@ class TestRouter:
         t.get_ok('/missing-controller').status_is(500).body_like('Controller "missing" does not exist')
         t.get_ok('/missing-action').status_is(500).body_like('Action "missing" does not exist')
 
+    def test_url_for_roundtrip(self):
+        app = App()
+        app.get('/♥/:name', lambda ctx: ctx.render(text=f'{ctx.stash["name"]} {ctx.url_for("current")}')).name('heart')
+        with app.test_ua() as t:
+            url = app.new_mock_context().url_for('heart', name='a?b#c 50%')
+            t.get_ok(url).status_is(200).body_is(f'a?b#c 50% {url}')
+
     def test_agent_condition(self, t):
         t.get_ok('/firefox', headers={'User-Agent': 'Mozilla/5.0 Firefox/150.0'}).body_is('Firefox')
         t.get_ok('/firefox', headers={'User-Agent': 'curl/9.0'}).status_is(404)

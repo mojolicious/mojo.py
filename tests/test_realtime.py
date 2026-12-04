@@ -1,6 +1,7 @@
 """WebSockets, Server-Sent Events, and streaming responses."""
 
 import asyncio
+import itertools
 from pathlib import Path
 
 import pytest
@@ -33,9 +34,12 @@ def t():
     async def sse_forever(ctx):
         ctx.on('finish', lambda: app.models.events.append('sse finished'))
         await ctx.write_sse()
-        for number in range(100):
-            await ctx.write_sse(str(number))
-            await asyncio.sleep(0.01)
+        try:
+            for number in itertools.count():
+                await ctx.write_sse(str(number))
+                await asyncio.sleep(0.01)
+        finally:
+            app.models.events.append('sse action cancelled')
 
     @app.websocket('/close/:code')
     async def close(ctx):
@@ -141,7 +145,7 @@ class TestStreaming:
 
         async def wait():
             for _ in range(200):
-                if 'sse finished' in t.app.models.events:
+                if {'sse action cancelled', 'sse finished'} <= set(t.app.models.events):
                     return True
                 await asyncio.sleep(0.01)
             return False

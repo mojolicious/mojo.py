@@ -212,3 +212,4 @@ ctx.res.status_code
 | `mojolicious create-lite-app` | Create a single file application |
 | `mojolicious create-full-app` | Create a well-structured application |
 | `mojolicious create-plugin` | Create a plugin |
+| `mojolicious get` | Perform HTTP request, and extract data with CSS selectors or JSON Pointers |
