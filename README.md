@@ -34,7 +34,8 @@ join us on [IRC](https://web.libera.chat/#mojo).
 * Plays nice with the ecosystem: every application is an ASGI application, and any ASGI application can be mounted
   into yours.
 * Fully typed, with very clean `async`/`await` based APIs.
-* Very few dependencies, all of them hidden behind mojo.py APIs, for long term support and **backwards compatibility**.
+* Only mature and widely used dependencies, hidden behind mojo.py APIs wherever possible, for long term support and
+  **backwards compatibility** once 1.0 has been released.
 
 ## Installation
 
@@ -46,7 +47,7 @@ $ pip install mojolicious
 
 ## Getting Started
 
-  These six lines are a whole web application.
+  These four lines are a whole web application.
 
 ```python
 from mojolicious import App

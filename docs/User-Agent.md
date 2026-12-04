@@ -28,7 +28,7 @@ ua = UserAgent(
     max_redirects=3,
     # Value of the User-Agent header
     name='MyCrawler/1.0',
-    # Use an HTTP or SOCKS proxy
+    # Use an HTTP proxy
     proxy='http://127.0.0.1:8080',
     # Do not verify TLS certificates
     insecure=True,

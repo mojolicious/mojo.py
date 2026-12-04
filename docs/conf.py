@@ -2,7 +2,7 @@
 
 from mojolicious.version import __version__
 
-project = 'mojo.py'
+project = 'mojolicious'
 author = 'Sebastian Riedel'
 copyright = '2026, Sebastian Riedel'
 release = __version__
@@ -30,13 +30,12 @@ intersphinx_mapping = {
 }
 
 html_theme = 'furo'
-html_title = f'mojo.py {release}'
+html_title = f'mojolicious {release}'
 html_static_path = ['images']
 html_favicon = '../src/mojolicious/resources/public/mojo/favicon.ico'
 html_theme_options = {
     'light_logo': 'logo.png',
-    'dark_logo': 'logo-dark.png',
-    'sidebar_hide_name': True,
+    'dark_logo': 'logo.png',
     'source_repository': 'https://github.com/mojolicious/mojo.py/',
     'source_branch': 'main',
     'source_directory': 'docs/',

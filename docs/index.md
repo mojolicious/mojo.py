@@ -1,4 +1,4 @@
-# mojo.py
+# mojolicious
 
 The [Mojolicious](https://mojolicious.org) real-time web framework for Python. Meticulously designed for
 hypermedia-driven backend web services, built on [ASGI](https://asgi.readthedocs.io) and all the latest Python

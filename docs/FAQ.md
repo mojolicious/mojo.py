@@ -5,16 +5,16 @@
 
 mojo.py is currently highly experimental, and until the 1.0 release APIs can still change without warning.
 
-From 1.0 onward, applications written today should keep working for a decade, just like many Mojolicious applications
-have. Features will then only be removed after a deprecation period of at least 12 months, during which they issue
-`DeprecationWarning` warnings, and all breaking changes are listed in the changelog. We support every CPython version
-that has not reached its end of life yet.
+From 1.0 onward, applications should keep working for a decade, just like many Mojolicious applications have. Features will then only be removed after a deprecation period of at least 12 months, during which they issue
+`DeprecationWarning` warnings, and all breaking changes are listed in the changelog. mojo.py supports CPython 3.12 and
+newer, and support for a Python version is only dropped after it has reached its end of life.
 
 ## Why are the dependencies hidden?
 
 All dependencies are wrapped by mojo.py classes, your application only ever sees mojo.py APIs. That way a dependency
 can be replaced at any time without breaking your application. The deliberate exceptions are ASGI (the interface to
-the rest of the ecosystem), Jinja2 template syntax, and `markupsafe.Markup`, which are all stable standards.
+the rest of the ecosystem), Jinja2 template syntax and its environment for customizations, and `markupsafe.Markup`,
+which are all stable standards.
 
 | Dependency | Used for |
 |---|---|
@@ -24,6 +24,7 @@ the rest of the ecosystem), Jinja2 template syntax, and `markupsafe.Markup`, whi
 | python-multipart | Multipart forms and file uploads |
 | PyYAML | YAML support |
 | jsonschema | JSON schema validation |
+| cryptography (optional) | Encrypted sessions, with the `mojolicious[encrypted]` extra |
 
 ## How do I get my IDE to autocomplete helpers?
 
