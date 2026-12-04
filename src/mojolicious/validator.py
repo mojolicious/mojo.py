@@ -2,6 +2,7 @@
 
 import hmac
 import re
+import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -192,9 +193,10 @@ class Validation:
         return self
 
     def csrf_protect(self) -> 'Validation':
-        """Check the `csrf_token` field against the token stored in the session."""
+        """Check the masked token in the `csrf_token` field against the token stored in the session."""
         token = self.input.get('csrf_token', [None])[-1]
-        if self.csrf_token is None or not isinstance(token, str) or not hmac.compare_digest(token, self.csrf_token):
+        unmasked = unmask_csrf_token(token) if isinstance(token, str) else None
+        if self.csrf_token is None or unmasked is None or not hmac.compare_digest(unmasked, self.csrf_token):
             self._errors['csrf_token'] = ['csrf_protect']
         return self
 
@@ -289,3 +291,20 @@ class Validation:
 
 def _pointer(path: Any) -> str:
     return ''.join(f'/{str(part).replace("~", "~0").replace("/", "~1")}' for part in path)
+
+
+def mask_csrf_token(token: str) -> str:
+    """Mask a hex encoded CSRF token with a fresh random value, so it changes with every response, to protect against
+    BREACH attacks on compressed responses."""
+    raw = bytes.fromhex(token)
+    mask = secrets.token_bytes(len(raw))
+    return mask.hex() + bytes(a ^ b for a, b in zip(mask, raw, strict=True)).hex()
+
+
+def unmask_csrf_token(masked: str) -> str | None:
+    """Unmask a CSRF token masked with `mask_csrf_token`, returns `None` for invalid tokens."""
+    if re.fullmatch(r'(?:[0-9a-f]{2})+', masked) is None or len(masked) % 4:
+        return None
+    raw = bytes.fromhex(masked)
+    half = len(raw) // 2
+    return bytes(a ^ b for a, b in zip(raw[:half], raw[half:], strict=True)).hex()

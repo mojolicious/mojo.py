@@ -127,6 +127,7 @@ def test_generators(tmp_path, monkeypatch, capsys):
     assert 'secrets = ["' in (tmp_path / 'config.toml').read_text()
     assert (tmp_path / 'controllers' / 'example.py').exists()
     assert (tmp_path / 'mojolicious-plugin-test' / 'src' / 'test' / '__init__.py').exists()
+    assert 'packages = ["src/test"]' in (tmp_path / 'mojolicious-plugin-test' / 'pyproject.toml').read_text()
     compile((tmp_path / 'lite.py').read_text(), 'lite.py', 'exec')
 
 

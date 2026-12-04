@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from mojolicious.body import Upload
-from mojolicious.validator import Validator
+from mojolicious.validator import Validator, mask_csrf_token, unmask_csrf_token
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -32,11 +32,24 @@ class TestValidator:
 
     def test_csrf(self):
         validator = Validator()
-        assert not validator.validation({'csrf_token': ['abc']}, 'abc').csrf_protect().has_error()
-        assert validator.validation({'csrf_token': ['abc']}, 'xyz').csrf_protect().error('csrf_token') == [
+        token = 'a1b2c3d4' * 5
+        masked = mask_csrf_token(token)
+        assert not validator.validation({'csrf_token': [masked]}, token).csrf_protect().has_error()
+        assert validator.validation({'csrf_token': [masked]}, 'ff' * 20).csrf_protect().error('csrf_token') == [
             'csrf_protect'
         ]
-        assert validator.validation({}, None).csrf_protect().has_error('csrf_token')
+        assert validator.validation({'csrf_token': [token]}, token).csrf_protect().has_error('csrf_token')
+        assert validator.validation({}, token).csrf_protect().has_error('csrf_token')
+        assert validator.validation({'csrf_token': [masked]}, None).csrf_protect().has_error('csrf_token')
+
+    def test_csrf_masking(self):
+        token = 'a1b2c3d4' * 5
+        first, second = mask_csrf_token(token), mask_csrf_token(token)
+        assert first != second
+        assert len(first) == 80
+        assert unmask_csrf_token(first) == unmask_csrf_token(second) == token
+        for invalid in ('', 'abc', 'xyz' * 20, 'A1' * 40, 'a1' * 41):
+            assert unmask_csrf_token(invalid) is None
 
     def test_json_schema(self):
         validator = Validator()

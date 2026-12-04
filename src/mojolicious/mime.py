@@ -16,6 +16,8 @@ class Mime:
             'html': 'text/html; charset=utf-8',
             'json': 'application/json; charset=utf-8',
             'txt': 'text/plain; charset=utf-8',
+            # The built-in table would detect "application/xml" as "xsl"
+            'xml': 'application/xml',
             'yaml': 'text/yaml; charset=utf-8',
         }
 

@@ -71,12 +71,30 @@ await ctx.render(view='foo/bar')
 await ctx.render(view='foo/bar', status=404, name='mojo.py')
 ```
 
-If an action does not render anything, the view for `controller/action` is rendered automatically.
+If an action does not render anything, the view for `controller/action` is rendered automatically. Everything before
+the last slash will be interpreted as the subdirectory path in which to find the view, and a specific `format` and
+`engine` can be chosen too.
+
+```python
+# views/foo/bar.txt.jinja
+await ctx.render(view='foo/bar', format='txt')
+```
+
+If you're not sure in advance if a view actually exists, you can use `maybe=True` to try multiple alternatives.
+
+```python
+if not await ctx.render(view='localized/baz', maybe=True):
+    await ctx.render(view='foo/bar')
+```
 
 ### Rendering to Strings
 
+Sometimes you might want to use the rendered result directly instead of generating a response, for example, to send
+emails. All extra keyword arguments are only available as stash values during this render operation.
+
 ```python
-html = await ctx.render_to_string('foo/bar', name='mojo.py')
+html = await ctx.render_to_string('mail/welcome', name='Sara')
+text = await ctx.render_to_string('mail/welcome', format='txt', name='Sara')
 ```
 
 ### View Variants
@@ -131,7 +149,14 @@ await ctx.render(inline='{{ name }} is a {{ description }}.', name='mojo.py')
 ### Static Files
 
 Static files are served automatically from the `public` directory under the `/static` prefix, with support for
-`Range` requests, `ETag` and `Last-Modified`. You can also send a file manually.
+`Range` requests, `ETag` and `Last-Modified`. The prefix can be changed with `app.static.prefix`, and URLs for static
+files are generated with `url_for_file()`, which always uses the current prefix.
+
+```html+jinja
+<link rel="stylesheet" href="{{ url_for_file('css/app.css') }}">
+```
+
+You can also send a file manually.
 
 ```python
 await ctx.send_file(ctx.home / 'files' / 'report.pdf')
@@ -168,10 +193,44 @@ every time they are rebuilt with a different checksum.
 <img src="{{ url_for_asset('logo.png') }}">
 ```
 
+In `development` mode all assets are served with a `Cache-Control: no-cache` header, so browsers always see the latest
+version. mojo.py has no special support for frontend frameworks, the `public/assets` directory is simply reserved for
+assets created by bundlers like [Vite](https://vite.dev) ahead of time. A Vite configuration (`vite.config.js`) could
+look like this.
+
+```js
+import {fileURLToPath} from 'node:url';
+
+const isDev = process.env.MOJO_MODE === 'development';
+
+export default {
+  // mojo.py already serves the "public" directory
+  publicDir: false,
+  build: {
+    outDir: fileURLToPath(new URL('public/assets', import.meta.url)),
+    rollupOptions: {
+      output: {
+        entryFileNames: isDev ? '[name].development.js' : '[name].[hash].js',
+        assetFileNames: isDev ? '[name].development.[ext]' : '[name].[hash].[ext]'
+      }
+    }
+  }
+
+  // Add your own plugins and entry point here
+};
+```
+
+During development you can run your bundler in watch mode next to `python app.py server --reload`, so it rebuilds
+assets whenever their sources change. For production you just run the bundler once before deploying your application,
+with `MOJO_MODE` set accordingly.
+
 ### Content Negotiation
 
 For resources with different representations and that require truly RESTful content negotiation you can use
-`ctx.respond_to()`, which considers the `Accept` header and the format detected from the route.
+`ctx.respond_to()`, which considers the `Accept` header and the extension detected by the route. Representations can
+be render options, or functions for representations that are too complex to fit into a single render call. And if no
+viable representation could be found, the `any` fallback will be used, or an empty `204` response rendered
+automatically.
 
 ```python
 await ctx.respond_to(
@@ -179,6 +238,15 @@ await ctx.respond_to(
     html=lambda ctx: ctx.render(view='hello'),
     any={'text': 'Unsupported representation.', 'status': 406},
 )
+```
+
+For even more advanced negotiation logic you can also use `ctx.accepts()`, which returns the detected formats sorted
+by preference, optionally limited to a list of allowed formats.
+
+```python
+# Prefer JSON
+if (formats := ctx.accepts(['html', 'json'])) is not None and formats[0] == 'json':
+    return await ctx.render(json={'hello': 'world'})
 ```
 
 ### Exception and Not Found Pages
@@ -191,6 +259,9 @@ the views `exception.html.jinja`, `not_found.html.jinja`, and mode specific vari
 ```python
 app.exception_format = 'json'
 ```
+
+The `render:before` hook makes even more advanced customizations possible, by allowing you to intercept and modify the
+render options.
 
 ### Layouts
 
@@ -224,6 +295,9 @@ Content sections for layouts can be filled with `ctx.content_for()` and a Jinja 
 
 ### Partial Views
 
+You can break up bigger views into smaller, more manageable chunks. These partial views can also be shared with other
+views. You can name partial views however you like, but a leading underscore is a commonly used naming convention.
+
 ```html+jinja
 {{ include('partials/menu', active='home') }}
 ```
@@ -254,7 +328,20 @@ helpers too.
 ### Helpers
 
 Helpers are functions that get the context as first argument, they are available as methods of the context in
-actions and views. Names with a dot create nested helpers.
+actions and views. Names with a dot create nested helpers, which is a good way to organize them into namespaces as your
+application grows. Helpers can also be redefined, but this should only be done very carefully to avoid conflicts.
+
+Helpers that return HTML need to return `Markup`, otherwise their results get escaped in views, which prevents XSS
+attacks. `Markup.format()` escapes all arguments.
+
+```python
+from mojolicious import Markup
+
+
+@app.helper
+def bold(ctx, text):
+    return Markup('<b>{}</b>').format(text)
+```
 
 ```python
 @app.helper
@@ -270,7 +357,7 @@ async def teapot(ctx):
 
 | Helper | Description |
 |---|---|
-| `csrf_token()` | CSRF token for the current session |
+| `csrf_token()` | Masked CSRF token for the current session, also accepted in an `X-CSRF-Token` header |
 | `current_route()` | Name of the current route |
 | `exception(error)` | Render an exception response |
 | `include(view, **stash)` | Render a partial view |
@@ -315,6 +402,10 @@ submitted values and add the `field-with-error` class for fields that failed val
 
 ### Forms
 
+To build HTML forms more efficiently you can use tag helpers like `tags.form_for()`, which automatically selects a
+request method for you if a route name is provided. And since most browsers only allow forms to be submitted with `GET`
+and `POST`, but not request methods like `PUT` or `DELETE`, they are spoofed with a `_method` query parameter.
+
 ```html+jinja
 {% call tags.form_for('login') %}
   {{ tags.csrf_field() }}
@@ -323,7 +414,22 @@ submitted values and add the `field-with-error` class for fields that failed val
 {% endcall %}
 ```
 
+The flash and `ctx.redirect_to()` are often used together to prevent double form submission, allowing users to receive
+a confirmation message that will vanish if they decide to reload the page they've been redirected to.
+
+```python
+@app.post('/update').name('update')
+async def update(ctx):
+    ctx.flash['message'] = 'Settings saved.'
+    await ctx.redirect_to('settings')
+```
+
 ### Form Validation
+
+You can use `ctx.validation()` to validate `GET` and `POST` parameters submitted to your application. All unknown fields
+will be ignored by default, so you have to decide which should be `required()` or `optional()` before you can perform
+checks on their values. Every check is performed right away, so you can use the results immediately to build more
+advanced validation logic with methods like `is_valid()` and `error()`.
 
 ```python
 @app.post('/login').name('login')
@@ -333,10 +439,12 @@ async def login(ctx):
     v.required('user', 'trim').size(1, 20)
     if v.has_error():
         return await ctx.render(view='login', status=400)
-    session = ctx.session
-    session['user'] = v.param('user')
+    ctx.session['user'] = v.param('user')
     await ctx.redirect_to('index')
 ```
+
+Form elements generated with tag helpers automatically remember their previous values and add the class
+`field-with-error` for fields that failed validation to make styling with CSS easier.
 
 | Check | Description |
 |---|---|
@@ -364,6 +472,19 @@ async def transfer(ctx):
     await ctx.render(text='Money transferred.')
 ```
 
+For Ajax requests and the like, you can also generate a token directly with `csrf_token()`, and then pass it along with
+the `X-CSRF-Token` request header. The token is masked with a fresh random value every time, so its value changes with
+every response, even though it stays bound to the same session. This protects against BREACH attacks, which could
+otherwise recover a static token from compressed responses.
+
+```html+jinja
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<script>
+  const token = document.querySelector('meta[name="csrf-token"]').content;
+  fetch('/transfer', {method: 'POST', headers: {'X-CSRF-Token': token}});
+</script>
+```
+
 ### Adding Form Validation Checks
 
 Checks get the validation object, the name of the field, the value, and additional arguments, and return `True` if
@@ -387,6 +508,28 @@ async def word(ctx):
 
 ## Advanced
 
+### Template Inheritance
+
+Inheritance takes the layout concept one step further, the Jinja tags `{% extends %}` and `{% block %}` allow you to
+build skeleton views with named blocks that child views can override.
+
+```html+jinja
+{# views/first.html.jinja #}
+<!DOCTYPE html>
+<html>
+  <head><title>Hello</title></head>
+  <body>{% block content %}Hello World!{% endblock %}</body>
+</html>
+```
+
+```html+jinja
+{# views/second.html.jinja #}
+{% extends 'first.html.jinja' %}
+{% block content %}Hello Mojo!{% endblock %}
+```
+
+This chain could go on and on to allow a very high level of view reuse.
+
 ### Custom Responses
 
 ```python
@@ -406,6 +549,10 @@ async def chunks():
 
 await ctx.res.type('text/plain').send(chunks())
 ```
+
+Without a `Content-Length` header the web server uses chunked transfer encoding automatically. A common use would be
+to send the `head` section of an HTML document to the browser in advance and speed up preloading of referenced images
+and stylesheets.
 
 ### Server-Sent Events
 
@@ -445,6 +592,34 @@ template gets rendered, for example to remove the whitespace around block tags, 
 env = app.renderer.engines['jinja'].env
 env.trim_blocks = True
 env.lstrip_blocks = True
+```
+
+### Helper Plugins
+
+Some helpers might be useful enough for you to share them between multiple applications, plugins make that very
+simple.
+
+```python
+from mojolicious import Markup
+
+
+def bold_plugin(app, /):
+    @app.helper
+    def bold(ctx, text):
+        return Markup('<b>{}</b>').format(text)
+
+
+app.plugin(bold_plugin)
+```
+
+A skeleton for a full plugin distribution can be generated with `mojolicious create-plugin`, and published to PyPI
+like any other Python package.
+
+```
+$ mojolicious create-plugin mojolicious-plugin-bold
+$ cd mojolicious-plugin-bold
+$ uv build
+$ uv publish
 ```
 
 ### Plugins with Views and Static Files

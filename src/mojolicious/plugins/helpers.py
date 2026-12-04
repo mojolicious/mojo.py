@@ -13,6 +13,7 @@ from markupsafe import Markup
 
 from mojolicious.session import sign, verify
 from mojolicious.util import HTTPError, status_message
+from mojolicious.validator import mask_csrf_token
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -88,11 +89,12 @@ def helpers_plugin(app: 'App') -> None:
 
 
 def csrf_token(ctx: 'Context') -> str:
-    """Get the CSRF token for the current session, a new one is generated if necessary."""
+    """Get a CSRF token for the current session, a new one is generated if necessary. The token is masked with a fresh
+    random value every time, to protect against BREACH attacks, but stays valid for the whole session."""
     session = ctx.session
     if 'csrf_token' not in session:
         session['csrf_token'] = secrets.token_hex(20)
-    return session['csrf_token']
+    return mask_csrf_token(session['csrf_token'])
 
 
 def current_route(ctx: 'Context') -> str | None:

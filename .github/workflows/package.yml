@@ -28,3 +28,10 @@ jobs:
           ../smoke/bin/mojolicious create-full-app
           ../smoke/bin/python -m pytest
           ../smoke/bin/python app.py get / h2
+      - name: Smoke test a generated plugin
+        run: |
+          cd ..
+          smoke/bin/mojolicious create-plugin mojolicious-plugin-smoke
+          cd mojolicious-plugin-smoke
+          uv build
+          PYTHONPATH=src ../smoke/bin/python -m pytest

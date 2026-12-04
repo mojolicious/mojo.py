@@ -167,7 +167,7 @@ ctx.res.status_code
 
 | Helper | Description |
 |---|---|
-| `csrf_token()` | CSRF token for the current session |
+| `csrf_token()` | Masked CSRF token for the current session, also accepted in an `X-CSRF-Token` header |
 | `current_route()` | Name of the current route |
 | `exception(error)` | Render an exception response or close the WebSocket |
 | `html_exception(error)`, `json_exception(error)`, `txt_exception(error)` | Exception responses in a specific format |

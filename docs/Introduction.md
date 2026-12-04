@@ -60,6 +60,12 @@ app.start()
 Routes are decorators, the decorated function becomes the action that generates the response. It gets a context object
 with everything related to the current request.
 
+There is also a command to generate a small example application.
+
+```
+$ mojolicious create-lite-app
+```
+
 ## Commands
 
 Many different commands are automatically available from the command line.
@@ -79,7 +85,16 @@ $ python app.py --help
 ```
 
 The `app.start()` call, which is usually the last statement in your application, starts the command line interface.
-It does nothing if the file has been imported, like by an ASGI server or your tests.
+It does nothing if the file has been imported, like by an ASGI server or your tests. A command and its options can
+also be passed directly.
+
+```python
+# Use sys.argv to pick a command
+app.start()
+
+# Start the "server" command
+app.start('server', '-l', 'http://*:8080')
+```
 
 ## Reloading
 
@@ -106,6 +121,7 @@ async def foo(ctx):
 All `GET` and `POST` parameters sent with the request are accessible via `ctx.params()`.
 
 ```python
+# /foo?user=sri
 @app.get('/foo')
 async def foo(ctx):
     params = await ctx.params()
@@ -132,10 +148,25 @@ TEMPLATE = 'The time is {{ now.strftime("%H:%M") }}.'
 `ctx.req` and `ctx.res` give you full access to all HTTP features and information.
 
 ```python
+# Access request information
 @app.get('/agent')
 async def agent(ctx):
     host = ctx.req.get('Host')
-    await ctx.res.status(200).type('text/plain').set('X-Bender', 'Bite my shiny metal ass!').send(f'Host: {host}')
+    user_agent = ctx.req.get('User-Agent')
+    await ctx.render(text=f'Request by {user_agent} reached {host}.')
+
+
+# Echo the request body and send a custom header with the response
+@app.post('/body')
+async def body(ctx):
+    ctx.res.set('X-Bender', 'Bite my shiny metal ass!')
+    await ctx.render(data=await ctx.req.buffer())
+```
+
+You can test the more advanced examples right from the command line with the `get` command.
+
+```
+$ python app.py get -v -X POST -b 'test' /body
 ```
 
 ## JSON
@@ -143,23 +174,46 @@ async def agent(ctx):
 JSON is the most commonly used data-interchange format for web services, it can be sent and received easily.
 
 ```python
+# Modify the received JSON document and return it
 @app.put('/reverse')
 async def reverse(ctx):
     data = await ctx.req.json()
-    await ctx.render(json={'reversed': data['text'][::-1]})
+    data['message'] = data['message'][::-1]
+    await ctx.render(json=data)
+```
+
+You can send JSON documents from the command line with the `get` command too.
+
+```
+$ python app.py get -X PUT -b '{"message":"Hello Mojo!"}' /reverse
 ```
 
 ## Built-in Exception and Not Found Pages
 
 During development you will encounter these pages whenever you make a mistake, they are gorgeous and contain a lot of
-valuable information that will aid you in debugging your application. In production mode they show a friendly error
-message instead.
+valuable information that will aid you in debugging your application.
 
 ```python
+# Not found (404)
+@app.get('/missing')
+async def missing(ctx):
+    await ctx.not_found()
+
+
+# Exception (500)
 @app.get('/boom')
 async def boom(ctx):
     raise ValueError('Something went wrong!')
 ```
+
+You can even use CSS selectors with the `get` command to extract only the information you're actually interested in.
+
+```
+$ python app.py get /boom '#error' text
+```
+
+And don't worry about revealing too much information on these pages, they are only available during development, and
+will be replaced automatically with pages that don't reveal any sensitive information in production mode.
 
 Raise `HTTPError` for errors with a specific status code, a `404` results in the same not found page as a route that
 does not exist.
@@ -180,8 +234,7 @@ async def article(ctx):
     await ctx.render(text='The first article.')
 ```
 
-You can also render exception and not found pages manually with `await ctx.exception(error)` and
-`await ctx.not_found()`.
+You can also render exception pages manually with `await ctx.exception(error)`.
 
 ## Route Names
 
@@ -213,39 +266,76 @@ INLINE = '<h1>Hello World!</h1>'
 LAYOUT = '<!DOCTYPE html><html><head><title>{{ title }}</title></head><body>{{ content.main }}</body></html>'
 ```
 
-## Helpers
+## Blocks
 
-Helpers are little functions you can create and reuse in actions and views. They become methods of the context object.
+Jinja macros can be used like normal Python functions, to reuse snippets of markup.
 
 ```python
+@app.get('/with_block')
+async def with_block(ctx):
+    await ctx.render(inline=BLOCK)
+
+
+BLOCK = """
+{% macro link(url, name) %}Try {{ tags.link_to(url, name) }}.{% endmacro %}
+<!DOCTYPE html>
+<html>
+  <head><title>Sebastians frameworks</title></head>
+  <body>
+    {{ link('https://mojolicious.org', 'Mojolicious') }}
+    {{ link('https://mojojs.org', 'mojo.js') }}
+  </body>
+</html>
+"""
+```
+
+## Helpers
+
+Helpers are little functions you can create and reuse in actions and views. They become methods of the context object,
+and functions in views.
+
+```python
+# A helper to identify visitors
 @app.helper
 def whois(ctx):
     agent = ctx.req.get('User-Agent') or 'Anonymous'
     return f'{agent} ({ctx.req.ip})'
 
 
+# Use helper in action and view
 @app.get('/secret')
 async def secret(ctx):
-    await ctx.render(text=f'We know who you are {ctx.whois()}.')
+    ctx.log.debug(f'Request from {ctx.whois()}')
+    await ctx.render(inline='We know who you are {{ whois() }}.')
 ```
 
 Names with a dot, like `reply.shout`, create nested helpers that are called like `ctx.reply.shout()`.
 
 ## Plugins
 
-Plugins are functions that extend your application, they get the application and options.
+Plugins are functions that extend your application, they get the application and options. Plugins can also set up
+routes, hooks, helpers, or even load other plugins.
 
 ```python
+from mojolicious import App
 from mojolicious.plugins import toml_config
 
-app.plugin(toml_config)
-app.secrets = app.config['secrets']
+# Default values for the configuration
+app = App(config={'foo': 'bar'})
+app.plugin(toml_config, file='/etc/myapp.toml')
+
+
+# Return configured foo value, or the default
+@app.get('/foo')
+async def foo(ctx):
+    await ctx.render(json={'foo': ctx.config['foo']})
 ```
 
 ## Placeholders
 
 Route placeholders allow capturing parts of a request path until a `/` or `.` separator occurs, the results are
-available in the stash. Placeholders can be surrounded by `<` and `>` to separate them from the surrounding text.
+available in the stash. Placeholders can be surrounded by `<` and `>` to separate them from the surrounding text,
+which also makes the colon prefix optional.
 
 ```python
 # /foo/test
@@ -329,7 +419,9 @@ async def optional(ctx):
 ## Restrictive Placeholders
 
 A very easy way to make placeholders more restrictive are alternatives, you just make a list of possible values, or
-use a regular expression. Placeholder types can be registered with `app.router.add_type()` and reused.
+use a regular expression. Just make sure not to use `^` and `$`, or capturing groups `(...)` in regular expressions,
+non-capturing groups `(?:...)` are fine though. Placeholder types can be registered with `app.router.add_type()` and
+reused.
 
 ```python
 # /test
@@ -350,6 +442,12 @@ async def numeric(ctx):
 @app.get('/user/<id:num>')
 async def typed(ctx):
     await ctx.render(text=f'User {ctx.stash["id"]}')
+```
+
+You can take a closer look at all the generated regular expressions with the `routes` command.
+
+```
+$ python app.py routes -v
 ```
 
 ## Nested Routes
@@ -392,10 +490,43 @@ async def dashboard(ctx):
     await ctx.render(text='Hi Bender.')
 ```
 
+Under routes can be nested too, to share logic with smaller groups of routes.
+
+```python
+async def is_bender(ctx):
+    if ctx.req.get('X-Bender') is not None:
+        return True
+    await ctx.render(text="You're not Bender.", status=401)
+    return False
+
+
+async def is_awesome(ctx):
+    if ctx.req.get('X-Awesome') is not None:
+        return True
+    await ctx.render(text="You're not awesome enough.", status=401)
+    return False
+
+
+crew = app.under('/crew').to(is_bender)
+lounge = crew.under('/lounge').to(is_awesome)
+
+
+# GET /crew/welcome
+@crew.get('/welcome')
+async def crew_welcome(ctx):
+    await ctx.render(text='Hi Bender.')
+
+
+# GET /crew/lounge/dashboard
+@lounge.get('/dashboard')
+async def lounge_dashboard(ctx):
+    await ctx.render(text='Nothing to see here yet.')
+```
+
 ## Extensions
 
 File extensions like `.html` and `.txt` can be detected with the `ext` constraint, the detected format is stored in
-the stash and used for content negotiation.
+the stash and used to find the right view, generate the correct `Content-Type` header, and for content negotiation.
 
 ```python
 # /detect.html
@@ -409,6 +540,44 @@ async def detect(ctx):
     )
 ```
 
+And just like with placeholders you can use a default value to make the extension optional.
+
+```python
+# /hello
+# /hello.json
+# /hello.txt
+@app.get('/greeting', ext=['json', 'txt']).to(ext='txt')
+async def greeting(ctx):
+    if ctx.stash['ext'] == 'json':
+        return await ctx.render(json={'hello': 'world'})
+    await ctx.render(text='hello world')
+```
+
+## Content Negotiation
+
+For resources with different representations and that require truly RESTful content negotiation you can also use
+`ctx.respond_to()`, which considers the extension and the `Accept` header.
+
+```python
+# /hello (Accept: application/json)
+# /hello (Accept: application/xml)
+# /hello.json
+# /hello.xml
+@app.get('/negotiate', ext=['json', 'xml']).to(ext=None)
+async def negotiate(ctx):
+    await ctx.respond_to(
+        json={'json': {'hello': 'world'}},
+        xml={'text': '<hello>world</hello>', 'format': 'xml'},
+        any={'data': b'', 'status': 204},
+    )
+```
+
+MIME type mappings can be extended or changed easily with `app.mime`.
+
+```python
+app.mime.custom['rdf'] = 'application/rdf+xml'
+```
+
 ## Static Files
 
 Static files will be served automatically from the `public` directory of your application under the `/static` prefix.
@@ -417,6 +586,13 @@ Static files will be served automatically from the `public` directory of your ap
 $ mkdir public
 $ echo 'Hello World!' > public/test.txt
 $ curl http://127.0.0.1:3000/static/test.txt
+```
+
+Content negotiation with `Range`, `If-None-Match`, and `If-Modified-Since` headers is supported as well, and can be
+tested very easily with the `get` command.
+
+```
+$ python app.py get -v -H 'Range: bytes=2-4' /static/test.txt
 ```
 
 ## External Views
@@ -457,6 +633,8 @@ async def api_user(ctx):
 ## Home
 
 You can use `app.home` to interact with the directory your application considers its home, it is a `pathlib.Path`.
+This is the directory it will search for `public` and `views` directories, but you can use it to store all sorts of
+application specific data.
 
 ```python
 @app.get('/data')
@@ -465,12 +643,24 @@ async def data(ctx):
     await ctx.render(text=text)
 ```
 
+You can also introspect your application from the command line with the `eval` command.
+
+```
+$ python app.py eval -v 'app.home'
+```
+
 ## Conditions
 
-Conditions such as `headers` and `host` from the default conditions plugin allow even more powerful route
+Conditions such as `agent`, `headers`, and `host` from the default conditions plugin allow even more powerful route
 constructs.
 
 ```python
+# Firefox
+@app.get('/browser').requires('agent', r'Firefox')
+async def firefox(ctx):
+    await ctx.render(text='Congratulations, you are using a cool browser.')
+
+
 @app.get('/foo').requires('headers', {'Referer': r'example\.com'})
 async def referer(ctx):
     await ctx.render(text='Hello example.com!')
@@ -497,32 +687,71 @@ async def counter(ctx):
 
 Note that you should use custom `app.secrets` to make signed cookies really tamper resistant.
 
+```python
+app.secrets = ['My secret passphrase here']
+```
+
 ## File Uploads
 
-All files uploaded via `multipart/form-data` requests are available via `ctx.req.files()`.
+All files uploaded via `multipart/form-data` requests are available via `ctx.req.files()`. And you don't have to worry
+about memory usage, because large files are automatically stored in temporary files. To build HTML forms more
+efficiently, you can also use tag helpers like `tags.form_for()`.
 
 ```python
+@app.get('/upload')
+async def upload_form(ctx):
+    await ctx.render(inline=FORM)
+
+
 @app.post('/upload')
 async def upload(ctx):
     async for file in ctx.req.files():
         # Never trust file names from clients, they could contain paths like "../../app.py"
         name = Path(file.filename).name
         await file.save(ctx.home / 'uploads' / name)
+        ctx.log.info(f'Saved {file.size} byte file {name}')
     await ctx.render(text='Thanks!')
+
+
+FORM = """
+<!DOCTYPE html>
+<html>
+  <head><title>Upload</title></head>
+  <body>
+    {% call tags.form_for('upload', enctype='multipart/form-data') %}
+      {{ tags.file_field('example') }}
+      {{ tags.submit_button('Upload') }}
+    {% endcall %}
+  </body>
+</html>
+"""
+```
+
+To protect you from excessively large files there is also a limit of 16 MiB by default, which you can tweak with
+`app.max_request_size`.
+
+```python
+# Increase limit to 1 GiB
+app.max_request_size = 1024**3
 ```
 
 ## User-Agent
 
-With `ctx.ua` there's a full featured HTTP and WebSocket user-agent built right in.
+With `ctx.ua` there's a full featured HTTP and WebSocket user-agent built right in. Especially in combination with the
+HTML/XML parser, this can be a very powerful tool.
 
 ```python
-@app.get('/headers')
-async def headers(ctx):
+@app.get('/headings')
+async def headings(ctx):
     params = await ctx.params()
     url = params.get('url', 'https://mojolicious.org')
     res = await ctx.ua.get(url)
-    await ctx.render(json=res.headers.to_dict())
+    dom = await res.html()
+    await ctx.render(json=[heading.text() for heading in dom.find('h1, h2, h3')])
 ```
+
+For more information about the user-agent see also the [User-Agent](User-Agent.md) guide and the
+[Cookbook](Cookbook.md#user-agent).
 
 ## WebSockets
 
@@ -537,6 +766,37 @@ async def echo(ctx):
 ```
 
 Use `ctx.accept(json=True)` to encode and decode all messages as JSON automatically.
+
+```python
+@app.websocket('/json_echo')
+async def json_echo(ctx):
+    ws = await ctx.accept(json=True)
+    async for data in ws:
+        data['msg'] = f'echo: {data["msg"]}'
+        await ws.send(data)
+
+
+@app.get('/json_echo_page')
+async def json_echo_page(ctx):
+    await ctx.render(inline=ECHO)
+
+
+ECHO = """
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Echo</title>
+    <script>
+      const ws = new WebSocket('{{ url_for('json_echo') }}');
+      ws.onmessage = event => { document.body.innerHTML += JSON.parse(event.data).msg };
+      ws.onopen = event => { ws.send(JSON.stringify({msg: 'I ♥ mojo.py!'})) };
+    </script>
+  </head>
+</html>
+"""
+```
+
+For more information about real-time web features see also the [Cookbook](Cookbook.md#real-time-web).
 
 ## Server-Sent Events
 
@@ -557,8 +817,21 @@ You can use the operating mode of your application to make decisions, it default
 environment variable or `development`.
 
 ```python
-if app.mode == 'production':
-    app.log.setLevel('INFO')
+# Prepare mode specific message during startup
+message = 'Development!' if app.mode == 'development' else 'Something else!'
+
+
+@app.get('/mode')
+async def mode(ctx):
+    ctx.log.debug('Rendering mode specific message')
+    await ctx.render(text=message)
+```
+
+A mode other than `development` will raise the log level from `trace` to `info`, and no sensitive information will be
+revealed on the built-in exception and not found pages anymore.
+
+```
+$ MOJO_MODE=production python app.py server
 ```
 
 ## Testing

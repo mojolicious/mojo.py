@@ -107,6 +107,7 @@ async def negotiate(ctx):
     await ctx.respond_to(
         json={'json': {'format': 'json'}},
         html=lambda ctx: ctx.render(text='<html>'),
+        xml={'text': '<hello>world</hello>', 'format': 'xml'},
         any={'text': 'any', 'status': 406},
     )
 
@@ -352,6 +353,15 @@ class TestRequests:
         t.status_is(200).body_is('Saved sri')
         t.post_ok('/save', form={'name': 'sri', 'csrf_token': 'wrong'}).status_is(400)
 
+    def test_csrf_token_masking_and_header(self, t):
+        t.get_ok('/form')
+        first = t.dom.at('input[name=csrf_token]').attr['value']
+        second = t.get_ok('/form').dom.at('input[name=csrf_token]').attr['value']
+        assert first != second
+        t.post_ok('/save', form={'name': 'sri', 'csrf_token': first}).status_is(200)
+        t.post_ok('/save', form={'name': 'sri'}, headers={'X-CSRF-Token': second}).status_is(200).body_is('Saved sri')
+        t.post_ok('/save', form={'name': 'sri'}, headers={'X-CSRF-Token': 'wrong'}).status_is(400)
+
 
 class TestRendering:
     def test_views_and_layouts(self, t):
@@ -381,6 +391,9 @@ class TestRendering:
         t.get_ok('/negotiate', headers={'Accept': 'application/json'}).json_is({'format': 'json'})
         t.get_ok('/negotiate', headers={'Accept': 'text/html'}).body_is('<html>')
         t.get_ok('/negotiate', headers={'Accept': 'image/png'}).status_is(406).body_is('any')
+        t.type_is('text/plain; charset=utf-8')
+        t.get_ok('/negotiate', headers={'Accept': 'application/xml'}).type_is('application/xml')
+        t.body_is('<hello>world</hello>')
 
     def test_gzip(self, t):
         t.get_ok('/gzip', headers={'Accept-Encoding': 'gzip'}).status_is(200).header_is('Content-Encoding', 'gzip')

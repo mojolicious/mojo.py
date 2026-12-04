@@ -113,6 +113,8 @@ class TestMime:
         mime = Mime()
         assert mime.detect('application/json, text/html;q=0.9') == ['json', 'html']
         assert mime.detect('text/html;q=0.1, application/json') == ['json', 'html']
+        assert mime.detect('application/xml, text/xml') == ['xml']
+        assert mime.ext_type('xml') == 'application/xml'
         assert mime.ext_type('json') == 'application/json; charset=utf-8'
         assert mime.ext_type('png') == 'image/png'
         assert mime.ext_type('unknown-ext') is None

@@ -240,7 +240,8 @@ class Context(EventEmitter):
         return None if result is None else Markup(result.output.decode())
 
     async def respond_to(self, **handlers: ResponseHandler) -> None:
-        """Automatically select the best possible representation for the resource.
+        """Automatically select the best possible representation for the resource, without a match the `any`
+        representation or an empty `204` response is used.
 
         >>> await ctx.respond_to(json={'json': {'hello': 'world'}}, html=show_html, any={'status': 406})
         """
@@ -351,7 +352,8 @@ class Context(EventEmitter):
         return self.url_for(target, absolute=absolute, fragment=fragment, query=merged, **values)
 
     async def validation(self) -> 'Validation':
-        """Validate form and query parameters.
+        """Validate form and query parameters. For CSRF protection the token can also be sent with an `X-CSRF-Token`
+        header.
 
         >>> v = await ctx.validation()
         >>> v.required('name', 'trim').size(1, 20)
@@ -362,6 +364,9 @@ class Context(EventEmitter):
             async for upload in self.req.files():
                 data.setdefault(upload.name, []).append(upload)
             csrf_token = self.session.get('csrf_token')
+            # Ajax requests can send the token in a header instead
+            if csrf_token is not None and 'csrf_token' not in data and (header := self.req.get('X-CSRF-Token')):
+                data['csrf_token'] = [header]
             self._validation = self.app.validator.validation(data, csrf_token)
         return self._validation
 

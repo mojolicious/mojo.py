@@ -3,6 +3,8 @@
 import ast
 import asyncio
 import re
+import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +42,7 @@ def app_from_docs(name: str, skip: tuple[str, ...] = ()) -> App:
 
 @pytest.fixture(scope='module')
 def intro():
-    app = app_from_docs('Introduction.md', skip=('toml_config', 'from app import', "app.mode == 'production'"))
+    app = app_from_docs('Introduction.md', skip=('toml_config', 'from app import'))
     with app.test_ua() as t:
         yield t
 
@@ -63,11 +65,12 @@ class TestIntroduction:
     def test_routes_and_params(self, t):
         t.get_ok('/foo', headers={'User-Agent': 'Test'}).body_is('Request by Test reached /foo.')
         t.get_ok('/time').body_like(r'^The time is \d\d:\d\d\.$')
-        t.get_ok('/agent', headers={'Host': 'mojo'}).header_is('X-Bender', 'Bite my shiny metal ass!')
-        t.body_is('Host: mojo')
-        t.put_ok('/reverse', json={'text': 'olleh'}).json_is({'reversed': 'hello'})
+        t.get_ok('/agent', headers={'Host': 'mojo', 'User-Agent': 'Test'}).body_is('Request by Test reached mojo.')
+        t.post_ok('/body', body=b'test').header_is('X-Bender', 'Bite my shiny metal ass!').body_is('test')
+        t.put_ok('/reverse', json={'message': 'olleh'}).json_is({'message': 'hello'})
 
     def test_errors(self, t):
+        t.get_ok('/missing').status_is(404)
         t.get_ok('/boom').status_is(500)
         t.get_ok('/teapot').status_is(418).body_like('I am a teapot')
 
@@ -75,6 +78,8 @@ class TestIntroduction:
         t.get_ok('/hello').body_is('Hello World!')
         t.get_ok('/with_layout').text_is('title', 'Green').text_is('h1', 'Hello World!')
         t.get_ok('/secret', headers={'User-Agent': 'Bender'}).body_is('We know who you are Bender (127.0.0.1).')
+        t.get_ok('/with_block').text_is('title', 'Sebastians frameworks').element_count_is('a', 2)
+        t.attr_is('a:last-of-type', 'href', 'https://mojojs.org')
 
     def test_placeholders(self, t):
         t.get_ok('/foo/test').body_is('Our :bar placeholder matched test')
@@ -93,10 +98,21 @@ class TestIntroduction:
     def test_under(self, t):
         t.get_ok('/admin/dashboard').status_is(401)
         t.get_ok('/admin/dashboard?name=Bender').body_is('Hi Bender.')
+        t.get_ok('/crew/welcome').status_is(401).body_is("You're not Bender.")
+        t.get_ok('/crew/welcome', headers={'X-Bender': '1'}).body_is('Hi Bender.')
+        t.get_ok('/crew/lounge/dashboard', headers={'X-Bender': '1'}).status_is(401)
+        t.get_ok('/crew/lounge/dashboard', headers={'X-Bender': '1', 'X-Awesome': '1'})
+        t.body_is('Nothing to see here yet.')
 
     def test_extensions(self, t):
         t.get_ok('/detect.txt').body_is('Detected text.')
         t.get_ok('/detect.html').body_is('<p>Detected HTML.</p>')
+        t.get_ok('/greeting').body_is('hello world')
+        t.get_ok('/greeting.json').json_is({'hello': 'world'})
+        t.get_ok('/negotiate', headers={'Accept': 'application/json'}).json_is({'hello': 'world'})
+        t.get_ok('/negotiate', headers={'Accept': 'application/xml'}).type_is('application/xml')
+        t.get_ok('/negotiate.xml').body_is('<hello>world</hello>')
+        t.get_ok('/negotiate', headers={'Accept': 'image/png'}).status_is(204)
 
     def test_validation(self, t):
         t.post_ok('/register', form={'user': ' sri ', 'age': '42'}).json_is({'user': 'sri', 'age': '42'})
@@ -108,6 +124,16 @@ class TestIntroduction:
         t.get_ok('/counter').body_is('Counter: 1')
         t.get_ok('/counter').body_is('Counter: 2')
         t.websocket_ok('/echo').send_ok('hi').message_ok().message_is('echo: hi').close_ok()
+        t.websocket_ok('/json_echo', json=True).send_ok({'msg': 'hi'}).message_ok().message_is({'msg': 'echo: hi'})
+        t.close_ok()
+        t.get_ok('/json_echo_page').body_like(r"new WebSocket\('ws://127\.0\.0\.1:\d+/json_echo'\)")
+
+    def test_more_examples(self, t):
+        t.get_ok('/upload').element_exists('form[action="/upload"][method="POST"][enctype="multipart/form-data"]')
+        t.element_exists('input[type=file][name=example]')
+        t.get_ok('/browser', headers={'User-Agent': 'Firefox'}).body_like(r'cool browser')
+        t.get_ok('/browser', headers={'User-Agent': 'Chrome'}).status_is(404)
+        t.get_ok('/mode').body_is('Development!')
 
 
 class TestRouting:
@@ -135,6 +161,7 @@ class TestRendering:
             t.post_ok('/transfer').status_is(403).body_is('Bad CSRF token!')
             token = t.get_ok('/form').dom.at('input[name=csrf_token]').attr['value']
             t.post_ok('/transfer', form={'csrf_token': token}).status_is(200).body_is('Money transferred.')
+            t.post_ok('/transfer', headers={'X-CSRF-Token': token}).status_is(200).body_is('Money transferred.')
             t.header_is('X-Content-Type-Options', 'nosniff')
 
             t.post_ok('/word', form={'word': ' Otto '}).body_is('Valid word.')
@@ -144,18 +171,35 @@ class TestRendering:
 
 
 class TestGrowing:
-    def test_prototype(self):
-        app = app_from_docs('Growing.md', skip=('from models', 'from app import'))
-        with app.test_ua() as t:
-            t.get_ok('/protected').status_is(302).header_like('Location', r'/$')
-            t.get_ok('/').status_is(200).element_exists('form input[name="user"]')
-            t.post_ok('/', form={'user': 'sebastian', 'pass': 'wrong'}).status_is(200)
-            t.post_ok('/', form={'user': 'sebastian', 'pass': 'secr3t'}).status_is(302)
-            t.header_like('Location', r'/protected$')
-            t.get_ok('/protected').status_is(200).text_is('b', 'Thanks for logging in.').text_like('a', r'Logout')
-            t.get_ok('/protected').status_is(200).element_exists_not('b')
-            t.get_ok('/logout').status_is(302)
-            t.get_ok('/protected').status_is(302)
+    """The guide grows one application, so its files are written to disk and its own tests are run for every stage."""
+
+    def files(self, section: str) -> dict[str, str]:
+        files: dict[str, str] = {}
+        for code in re.findall(r'^```[\w+]+\n(.*?)^```', section, re.DOTALL | re.MULTILINE):
+            if match := re.fullmatch(r'(?:# |\{# )([\w/.]+\.\w+)(?: #\})?', code.splitlines()[0]):
+                files[match.group(1)] = code
+        return files
+
+    def run_tests(self, directory: Path, files: dict[str, str]) -> None:
+        for name, content in files.items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_text(content)
+        command = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', 'tests']
+        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_stages(self, tmp_path: Path):
+        text = (ROOT / 'docs' / 'Growing.md').read_text()
+        prototype = text[text.index('## Prototype') : text.index('## Well-Structured Application')]
+        structured = text[text.index('## Well-Structured Application') :]
+
+        files = self.files(prototype)
+        assert sorted(files) == ['app.py', 'models/users.py', 'pyproject.toml', 'tests/test_login.py']
+        self.run_tests(tmp_path, files)
+
+        files = self.files(structured)
+        assert 'app.py' in files and 'controllers/login.py' in files
+        self.run_tests(tmp_path, files)
 
 
 class TestCookbook:

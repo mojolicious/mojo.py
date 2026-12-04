@@ -8,8 +8,38 @@ This document contains a simple and fun introduction to the mojo.py router and i
 ### Dispatcher
 
 The foundation of every web framework is a tiny black box connecting incoming requests with code generating the
-appropriate response. Modern dispatchers have pretty much everything HTTP has to offer at their disposal and can use
-many more variables than just the request path, such as request method and headers like `Host` and `Accept`.
+appropriate response.
+
+```
+GET /user/show/1 -> await ctx.render(text='Daniel')
+```
+
+This black box is usually called a dispatcher. There are many implementations using different strategies to establish
+these connections, but pretty much all are based around mapping the path part of the request URL to some kind of
+response generator.
+
+```
+/user/show/2 -> await ctx.render(text='Isabell')
+/user/show/3 -> await ctx.render(text='Sara')
+/user/show/4 -> await ctx.render(text='Stefan')
+```
+
+While it is very well possible to make all these connections static, it is also rather inefficient. That's why regular
+expressions are commonly used to make the dispatch process more dynamic.
+
+```
+re.compile(r'/user/show/(\d+)') -> await ctx.render(text=users[match.group(1)])
+```
+
+Modern dispatchers have pretty much everything HTTP has to offer at their disposal and can use many more variables than
+just the request path, such as request method and headers like `Host`, `User-Agent`, and `Accept`.
+
+```
+GET /user/show/23 HTTP/1.1
+Host: mojolicious.org
+User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0
+Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
+```
 
 ### Routes
 
@@ -22,6 +52,10 @@ stored in the stash, which is the center of every mojo.py application.
 
 Internally routes get compiled to regular expressions, so you can get the best of both worlds with a little bit of
 experience. A trailing slash in the path is always optional.
+
+```
+/user/admin/23/ -> /user/:role/:id -> {'role': 'admin', 'id': '23'}
+```
 
 ### Reversibility
 
@@ -43,6 +77,41 @@ placeholders can be turned back into a path at any time.
 | `<name>` | standard placeholder separated from surrounding text | `/<name>.html` |
 | `<name:type>` | placeholder with a registered type | `/user/<id:num>` |
 
+Standard placeholders match all characters except `/` and `.`, similar to the regular expression `([^/.]+)`.
+
+```
+/hello              -> /:name/hello -> None
+/sebastian/23/hello -> /:name/hello -> None
+/sebastian.23/hello -> /:name/hello -> None
+/sebastian/hello    -> /:name/hello -> {'name': 'sebastian'}
+/sebastian23/hello  -> /:name/hello -> {'name': 'sebastian23'}
+/sebastian 23/hello -> /:name/hello -> {'name': 'sebastian 23'}
+```
+
+All placeholders can be surrounded by `<` and `>` to separate them from the surrounding text, the colon prefix is then
+optional.
+
+```
+/sebastianhello -> /<:name>hello -> {'name': 'sebastian'}
+/i♥mojolicious  -> /<one>♥<two>  -> {'one': 'i', 'two': 'mojolicious'}
+```
+
+Relaxed placeholders match all characters except `/`, similar to the regular expression `([^/]+)`. They can be
+especially useful for manually matching file names with extensions.
+
+```
+/sebastian.23/hello -> /#name/hello     -> {'name': 'sebastian.23'}
+/music/song.mp3     -> /music/#filename -> {'filename': 'song.mp3'}
+```
+
+Wildcard placeholders match absolutely everything, including `/` and `.`, similar to the regular expression `(.+)`.
+They can be useful for manually matching entire file paths.
+
+```
+/sebastian/23/hello  -> /*name/hello     -> {'name': 'sebastian/23'}
+/music/rock/song.mp3 -> /music/*filepath -> {'filepath': 'rock/song.mp3'}
+```
+
 ## Basics
 
 ### Minimal Route
@@ -54,6 +123,9 @@ Routes are generated with the methods of `app`, or any other route, and every ro
 async def welcome(ctx):
     await ctx.render(text='Hello there.')
 ```
+
+All routes match in the same order in which they were defined, and matching stops as soon as a suitable route has been
+found. A routing cache is used automatically to handle sudden traffic spikes more gracefully.
 
 Actions can also be assigned with `to()`, either a function or a `controller#action` string.
 
@@ -83,7 +155,8 @@ If an action does not render a response itself, the view `controller/action` wil
 ### Stash
 
 Default values for the stash can be passed to `to()` as keyword arguments, placeholder values are merged on top.
-Application wide defaults can be set with `app.defaults`.
+Application wide defaults can be set with `app.defaults`. Once dispatched, the whole stash content can be changed at
+any time.
 
 ```python
 @app.get('/bye').to(name='mojo.py')
@@ -148,6 +221,19 @@ app.get('/foo', ext=['txt', 'json']).to('foo#bar')
 app.get('/bar', ext=['html', 'json']).to('foo#baz', ext='html')
 ```
 
+This for example, allows multiple views in different formats to share the same action code. An extension value can
+also be passed to `ctx.url_for()`.
+
+```python
+# /foo/23.txt -> {'controller': 'foo', 'action': 'bar', 'id': '23', 'ext': 'txt'}
+app.get('/foo/:id', ext=['txt', 'json']).to('foo#bar').name('baz')
+```
+
+```python
+# Generate URL "/foo/24.json" for route "baz"
+url = ctx.url_for('baz', id=24, ext='json')
+```
+
 ### HTTP Methods
 
 ```python
@@ -157,12 +243,19 @@ app.any(['GET', 'POST'], '/whatever').to('foo#whatever')
 app.any('/everything').to('foo#everything')
 ```
 
-`HEAD` requests are handled by `GET` routes automatically, and `POST` requests with a `_method` query parameter can
-pretend to be other request methods, which is useful for HTML forms.
+`HEAD` requests are handled by `GET` routes automatically, but content will not be sent with the response even if it
+is present. And `POST` requests with a `_method` query parameter can pretend to be other request methods, which is
+useful for HTML forms, since browsers only support `GET` and `POST`.
+
+```python
+# PUT /stuff
+# POST /stuff?_method=PUT
+app.put('/stuff').to('baz#stuff')
+```
 
 ### WebSockets
 
-WebSocket routes only match WebSocket handshakes.
+WebSocket routes only match WebSocket handshakes, which are normal `GET` requests with some additional information.
 
 ```python
 @app.websocket('/echo')
@@ -170,6 +263,23 @@ async def echo(ctx):
     ws = await ctx.accept()
     async for message in ws:
         await ws.send(message)
+```
+
+The connection gets established when the action accepts the handshake with `ctx.accept()`, which results in a `101`
+response.
+
+```
+GET /echo HTTP/1.1
+Host: mojolicious.org
+Connection: Upgrade
+Upgrade: websocket
+Sec-WebSocket-Key: IDM3ODE4NDk2MjA1OTcxOQ==
+Sec-WebSocket-Version: 13
+
+HTTP/1.1 101 Switching Protocols
+Connection: Upgrade
+Upgrade: websocket
+Sec-WebSocket-Accept: SWsp5N2iNxPbHlcOTIw8ERvyVPY=
 ```
 
 Handshakes are denied if the action does not accept them, and `ctx.accept(protocol='chat')` selects one of the
@@ -202,13 +312,46 @@ path, like `foo_bar` for `/foo/bar`. The name `current` is reserved for the curr
 Paths can contain any Unicode characters, and generated URLs are escaped automatically, so placeholder values with
 characters like `?`, `#`, or `%` are safe to use.
 
-### Nested Routes
+To check or get the name of the current route you can use the `current_route()` helper, which is very useful in code
+shared by multiple routes.
 
 ```python
+# Name for current route
+name = ctx.current_route()
+
+# Check route name in code shared by multiple routes
+if ctx.current_route() == 'login':
+    ctx.stash['button'] = 'green'
+```
+
+### Nested Routes
+
+It is also possible to build tree structures from routes to remove repetitive code. A route with children can't match
+on its own though, only the actual endpoints of these nested routes can.
+
+```python
+# GET /foo      -> {'controller': 'foo', 'action': 'index'}
+# POST /foo/bar -> {'controller': 'foo', 'action': 'bar'}
+# GET /foo/bar  -> None
 foo = app.any('/foo').to('foo#')
 foo.get('/').to('#index')
 foo.post('/bar').to('#bar')
 ```
+
+The stash is simply inherited from route to route and newer values override old ones.
+
+```python
+# /cats      -> {'controller': 'cats', 'action': 'index'}
+# /cats/nyan -> {'controller': 'cats', 'action': 'nyan'}
+# /cats/lol  -> {'controller': 'cats', 'action': 'default'}
+cats = app.any('/cats').to('cats#default')
+cats.get('/').to('#index')
+cats.get('/nyan').to('#nyan')
+cats.get('/lol')
+```
+
+With a few common prefixes you can also greatly improve the routing performance of applications with many routes,
+because children are only tried if the prefix matched first.
 
 ### Under
 
@@ -230,7 +373,22 @@ bender.get('/').to('bender#index')
 ### Conditions
 
 Conditions are checked during routing, they can access the whole request. The `agent`, `headers`, and `host`
-conditions are included, and new ones can be added with `app.router.add_condition()`. Note that conditions disable the routing cache.
+conditions are included.
+
+```python
+# / (Origin: https://mojolicious.org)
+app.get('/').requires('headers', {'Origin': r'mojolicious\.org'}).to('foo#bar')
+
+# / (Firefox)
+app.get('/').requires('agent', r'Firefox').to('browser#firefox')
+
+# https://docs.mojolicious.org/
+app.get('/').requires('host', r'^docs\.mojolicious\.org$').to('docs#index')
+```
+
+Just be aware that conditions are too complex for the routing cache, which normally speeds up recurring requests, and
+can therefore reduce performance. New conditions can be added with `app.router.add_condition()`, they are functions
+that get the context and the value passed to `requires()`, and return `True` if the route should match.
 
 ```python
 def has_cookie(ctx, name):
@@ -239,6 +397,20 @@ def has_cookie(ctx, name):
 
 app.router.add_condition('cookie', has_cookie)
 app.get('/welcome').requires('cookie', 'user').to('foo#welcome')
+```
+
+Use whatever request information you need, a condition to check query parameters can be useful for mock web
+services.
+
+```python
+def query(ctx, values):
+    return all(ctx.req.query.get(name) == value for name, value in values.items())
+
+
+app.router.add_condition('query', query)
+
+# /hello?to=world&test=1
+app.get('/hello').requires('query', {'test': '1', 'to': 'world'}).to('foo#bar')
 ```
 
 Reusable conditions are best shipped as [plugins](Cookbook.md#plugins) that call `app.router.add_condition()`.
@@ -270,6 +442,46 @@ async def maintenance(ctx):
 | `command:before` | `app, args` | Before a command runs, return `True` to prevent it |
 | `command:init` | `app, args` | After commands have been loaded |
 | `command:after` | `app, args` | After a command has run |
+
+Post-processing the response to add headers is a very common use.
+
+```python
+# Make sure static files are cached
+@app.hook('static:before')
+async def cache_static(ctx, path):
+    ctx.res.set('Cache-Control', 'max-age=3600, must-revalidate')
+```
+
+For monitoring there is no need for hooks, exceptions are logged with `app.log`, a standard `logging.Logger`, so error
+tracking services can just be integrated with a logging handler.
+
+### Reusable Route Structures
+
+Since routes are just objects, reusable route structures are just functions. A function generating routes for a whole
+resource could look like this.
+
+```python
+def resource(parent, name):
+    nested = parent.any(f'/{name}').to(f'{name}#')
+    nested.get('/').to('#index')
+    nested.get('/create').to('#create')
+    nested.post('/').to('#store')
+    nested.get('/:id').to('#show')
+    nested.get('/:id/edit').to('#edit')
+    nested.put('/:id').to('#update')
+    nested.delete('/:id').to('#remove')
+    return nested
+
+
+# GET /users         -> {'controller': 'users', 'action': 'index'}
+# GET /users/create  -> {'controller': 'users', 'action': 'create'}
+# POST /users        -> {'controller': 'users', 'action': 'store'}
+# GET /users/23      -> {'controller': 'users', 'action': 'show', 'id': '23'}
+# GET /users/23/edit -> {'controller': 'users', 'action': 'edit', 'id': '23'}
+# PUT /users/23      -> {'controller': 'users', 'action': 'update', 'id': '23'}
+# DELETE /users/23   -> {'controller': 'users', 'action': 'remove', 'id': '23'}
+resource(app, 'users')
+```
 
 ### Catch-All Route
 
