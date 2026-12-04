@@ -1,0 +1,193 @@
+"""Built-in web server (HTTP, HTTPS, UNIX domain sockets, workers)."""
+
+import asyncio
+import os
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from mojolicious import UserAgent, UserAgentError
+from mojolicious.cli.server import CERTS, Listen
+
+APP = """
+from mojolicious import App
+
+app = App()
+
+
+@app.get('/')
+async def index(ctx):
+    await ctx.render(text=f'Hello {ctx.req.protocol} {ctx.req.ip}')
+
+{extra}
+app.start()
+"""
+
+CERT_DIR = Path(__file__).parent / 'support' / 'certs'
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def wait_for(check, timeout: float = 15) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.05)
+    raise TimeoutError('Server did not start')
+
+
+def port_open(port: int) -> bool:
+    with socket.socket() as sock:
+        return sock.connect_ex(('127.0.0.1', port)) == 0
+
+
+def start(tmp_path: Path, *args: str, extra: str = '') -> subprocess.Popen[str]:
+    script = tmp_path / 'app.py'
+    script.write_text(APP.replace('{extra}', extra))
+    return subprocess.Popen(
+        [sys.executable, str(script), 'server', *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+
+
+def stop(process: subprocess.Popen[str]) -> tuple[int, str]:
+    process.send_signal(signal.SIGINT)
+    _, err = process.communicate(timeout=15)
+    return process.returncode, err
+
+
+class TestListen:
+    def test_parse(self):
+        assert Listen.parse('http://*:8080') == Listen(host='0.0.0.0', port=8080)
+        assert Listen.parse('http://*:8080').url == 'http://127.0.0.1:8080/'
+        assert Listen.parse('http://[::1]:3000').url == 'http://[::1]:3000/'
+        assert Listen.parse('http://127.0.0.1').port == 3000
+        assert Listen.parse('http://*?fd=3').fd == 3
+        assert Listen.parse('http+unix://%2Ftmp%2Fapp.sock').uds == '/tmp/app.sock'
+        assert Listen.parse('http+unix://%2Ftmp%2Fapp.sock').url == 'http+unix:///tmp/app.sock'
+
+    def test_tls(self):
+        listen = Listen.parse('https://*:443')
+        assert listen.url == 'https://127.0.0.1:443/'
+        assert listen.tls_settings() == {
+            'ssl_certfile': str(CERTS / 'development.crt'),
+            'ssl_keyfile': str(CERTS / 'development.key'),
+            'ssl_ca_certs': None,
+        }
+        listen = Listen.parse('https://*:443?cert=/a.crt&key=/a.key&ca=/ca.crt')
+        assert listen.tls_settings() == {'ssl_certfile': '/a.crt', 'ssl_keyfile': '/a.key', 'ssl_ca_certs': '/ca.crt'}
+        assert Listen.parse('https://*:443?ca=/ca.crt&verify=1').tls_settings()['ssl_cert_reqs'] == ssl.CERT_REQUIRED
+
+    def test_unsupported(self):
+        with pytest.raises(ValueError, match='Unsupported listen location'):
+            Listen.parse('ftp://*:21')
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='UNIX domain sockets and SIGINT')
+class TestServer:
+    def test_http_https_and_unix_socket(self, tmp_path: Path):
+        http, https = free_port(), free_port()
+        directory = tempfile.mkdtemp(prefix='mojo')
+        sock = os.path.join(directory, 'app.sock')
+        process = start(
+            tmp_path,
+            '-l', f'http://127.0.0.1:{http}',
+            '-l', f'https://127.0.0.1:{https}?cert={CERT_DIR / "server.crt"}&key={CERT_DIR / "server.key"}',
+            '-l', f'http+unix://{sock.replace("/", "%2F")}',
+        )  # fmt: skip
+        try:
+            wait_for(lambda: port_open(http) and port_open(https) and os.path.exists(sock))
+
+            async def requests() -> list[str]:
+                async with UserAgent() as ua:
+                    plain = await (await ua.get(f'http://127.0.0.1:{http}/')).text()
+                async with UserAgent(ca=str(CERT_DIR / 'ca.crt')) as ua:
+                    tls = await (await ua.get(f'https://localhost:{https}/')).text()
+                async with UserAgent(uds=sock) as ua:
+                    unix = await (await ua.get('http://localhost/')).text()
+                return [plain, tls, unix]
+
+            assert asyncio.run(requests()) == ['Hello http 127.0.0.1', 'Hello https 127.0.0.1', 'Hello http None']
+        finally:
+            code, err = stop(process)
+        assert code == 0, err
+        assert f'Web application available at http://127.0.0.1:{http}/' in err
+        assert f'Web application available at https://127.0.0.1:{https}/' in err
+        assert not os.path.exists(sock)
+
+    def test_client_certificates(self, tmp_path: Path):
+        port = free_port()
+        tls = f'cert={CERT_DIR / "server.crt"}&key={CERT_DIR / "server.key"}&ca={CERT_DIR / "ca.crt"}&verify=1'
+        process = start(tmp_path, '-l', f'https://127.0.0.1:{port}?{tls}')
+        try:
+            wait_for(lambda: port_open(port))
+
+            async def request(**options: str) -> str:
+                async with UserAgent(ca=str(CERT_DIR / 'ca.crt'), **options) as ua:
+                    return await (await ua.get(f'https://localhost:{port}/')).text()
+
+            cert = {'cert': str(CERT_DIR / 'client.crt'), 'key': str(CERT_DIR / 'client.key')}
+            assert asyncio.run(request(**cert)) == 'Hello https 127.0.0.1'
+            with pytest.raises(UserAgentError):
+                asyncio.run(request())
+        finally:
+            stop(process)
+
+    def test_development_certificate(self, tmp_path: Path):
+        port = free_port()
+        process = start(tmp_path, '-l', f'https://127.0.0.1:{port}')
+        try:
+            wait_for(lambda: port_open(port))
+
+            async def request() -> str:
+                async with UserAgent(insecure=True) as ua:
+                    return await (await ua.get(f'https://127.0.0.1:{port}/')).text()
+
+            assert asyncio.run(request()) == 'Hello https 127.0.0.1'
+        finally:
+            stop(process)
+
+    def test_workers(self, tmp_path: Path):
+        port = free_port()
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', '--workers', '2', '-L', 'info')
+        try:
+            wait_for(lambda: port_open(port))
+
+            async def request() -> str:
+                async with UserAgent() as ua:
+                    return await (await ua.get(f'http://127.0.0.1:{port}/')).text()
+
+            assert asyncio.run(request()) == 'Hello http 127.0.0.1'
+        finally:
+            code, err = stop(process)
+        assert code == 0, err
+
+    def test_workers_need_one_location(self, tmp_path: Path):
+        process = start(tmp_path, '-l', 'http://127.0.0.1:1', '-l', 'http://127.0.0.1:2', '--reload')
+        _, err = process.communicate(timeout=15)
+        assert process.returncode == 1
+        assert 'Only one location can be used with --reload or --workers' in err
+
+    def test_startup_error(self, tmp_path: Path):
+        extra = "@app.on_start\nasync def fail(app):\n    raise RuntimeError('Database is down')\n"
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{free_port()}', extra=extra)
+        _, err = process.communicate(timeout=15)
+        assert process.returncode == 1
+        assert 'Database is down' in err
+
+    def test_invalid_listen(self, tmp_path: Path):
+        process = start(tmp_path, '-l', 'ftp://*:21')
+        _, err = process.communicate(timeout=15)
+        assert process.returncode == 1
+        assert 'Unsupported listen location' in err

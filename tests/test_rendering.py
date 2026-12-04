@@ -1,0 +1,221 @@
+"""Renderer, Jinja templates, layouts, formats, compression, exception pages, and files."""
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from mojolicious import (
+    App,
+    HTTPError,
+)
+from mojolicious.plugins.helpers import ExceptionInfo
+from mojolicious.renderer import RenderOptions
+
+HOME = Path(__file__).parent / 'support' / 'full_app'
+
+
+@pytest.fixture(scope='module')
+def t():
+    app = App()
+
+    @app.get('/teapot')
+    async def teapot(ctx):
+        raise HTTPError(418)
+
+    @app.get('/exception-format')
+    async def exception_format(ctx):
+        ctx.exception_format = 'json'
+        raise ValueError('JSON error')
+
+    with app.test_ua() as t:
+        yield t
+
+
+class TestRenderer:
+    def test_renderer(self, tmp_path: Path):
+        (tmp_path / 'views').mkdir()
+        (tmp_path / 'views' / 'multi.txt.jinja').write_text('Text {{ name }}')
+        (tmp_path / 'views' / 'multi.html.jinja').write_text('HTML {{ name }}')
+        (tmp_path / 'views' / 'other.html.unknown').write_text('Unknown')
+        app = App(home=tmp_path)
+
+        class Engine:
+            async def render(self, ctx, options):
+                return f'Custom engine {options.format}'
+
+        app.renderer.add_engine('custom', Engine())
+
+        @app.get('/multi')
+        async def multi(ctx):
+            fmt = ctx.req.query.get('format')
+            engine = ctx.req.query.get('engine')
+            await ctx.render(view='multi', format=fmt, engine=engine, name='mojo.py', maybe=True)
+
+        @app.get('/custom')
+        async def custom(ctx):
+            await ctx.render(engine='custom')
+
+        @app.get('/yaml')
+        async def yaml(ctx):
+            await ctx.render(yaml={'hello': 'world'})
+
+        @app.get('/unknown')
+        async def unknown(ctx):
+            assert await ctx.render(view='other', maybe=True) is False
+            assert await ctx.render(inline='x', engine='missing', maybe=True) is False
+            assert await ctx.render(engine='missing', maybe=True) is False
+            await ctx.render(text='ok')
+            assert await ctx.render(text='again') is False
+
+        with app.test_ua() as t:
+            t.get_ok('/multi?format=txt').body_is('Text mojo.py').type_is('text/plain; charset=utf-8')
+            t.get_ok('/multi?format=html&engine=jinja').body_is('HTML mojo.py')
+            t.get_ok('/multi?engine=nothing').status_is(404)
+            t.get_ok('/custom').body_is('Custom engine None')
+            t.get_ok('/yaml').body_is('hello: world\n').type_is('text/yaml; charset=utf-8')
+            t.get_ok('/unknown').body_is('ok')
+
+    def test_gzip_quality(self):
+        app = App()
+
+        @app.get('/')
+        async def index(ctx):
+            await ctx.render(text='a' * 2000)
+
+        with app.test_ua() as t:
+            t.get_ok('/', headers={'Accept-Encoding': 'gzip;q=0, identity'}).header_exists_not('Content-Encoding')
+            t.get_ok('/', headers={'Accept-Encoding': 'deflate, GZIP;q=0.5'}).header_is('Content-Encoding', 'gzip')
+
+    def test_include_localizes_stash(self):
+        app = App(home=HOME)
+        ctx = app.new_mock_context()
+        ctx.stash['active'] = 'outer'
+        assert asyncio.run(ctx.include('partials/menu', active='home')) == '<nav class="home">Menu</nav>\n'
+        assert ctx.stash['active'] == 'outer'
+        asyncio.run(ctx.render_to_string('partials/menu', active='temporary'))
+        assert ctx.stash == {'active': 'outer'}
+
+
+class TestTemplates:
+    def test_helpers_layouts_and_escaping(self, tmp_path: Path):
+        views = tmp_path / 'views'
+        (views / 'layouts').mkdir(parents=True)
+        (views / 'layouts' / 'green.html.jinja').write_text('<main class="green">{{ content.main }}</main>')
+        (views / 'page.html.jinja').write_text(
+            "{% set layout = 'green' %}"
+            "<p>{{ greet(name) }}</p><h1>{{ title }}</h1>{{ tags.link_to('page', url_for('page'), class='nav') }}"
+        )
+        (views / 'page.json.jinja').write_text('{"name": "{{ name }}"}')
+        (views / 'page.txt.jinja').write_text('{{ name }}')
+        app = App(home=tmp_path)
+
+        @app.helper
+        def greet(ctx, name):
+            return f'Hello {name}!'
+
+        @app.helper
+        def title(ctx):
+            return 'Helper title'
+
+        @app.get('/page', ext=['html', 'json', 'txt']).to(ext='html')
+        async def page(ctx):
+            await ctx.render(view='page', name='Tom & Jerry', title='Stash title')
+
+        with app.test_ua() as t:
+            t.get_ok('/page').status_is(200).text_is('main.green p', 'Hello Tom & Jerry!')
+            t.text_is('h1', 'Stash title').attr_is('main a.nav', 'href', '/page').text_is('a.nav', '/page')
+            assert '<p>Hello Tom &amp; Jerry!</p>' in t.body.decode()
+            t.get_ok('/page.json').json_is({'name': 'Tom & Jerry'})
+            t.get_ok('/page.txt').body_is('Tom & Jerry')
+
+    def test_jinja_errors(self):
+        app = App()
+        ctx = app.new_mock_context()
+        engine = app.renderer.engines['jinja']
+        with pytest.raises(ValueError, match='inline template or a view path'):
+            asyncio.run(engine.render(ctx, RenderOptions()))
+        with pytest.raises(Exception, match=r'outside\.html\.jinja'):
+            asyncio.run(engine.render(ctx, RenderOptions(view_path=Path('/outside.html.jinja'))))
+
+
+class TestExceptions:
+    def test_custom_exception_and_not_found_views(self, tmp_path: Path):
+        (tmp_path / 'views').mkdir()
+        (tmp_path / 'views' / 'exception.html.jinja').write_text('Custom exception: {{ exception }}')
+        (tmp_path / 'views' / 'not_found.development.html.jinja').write_text('Custom not found')
+        (tmp_path / 'views' / 'not_found.production.html.jinja').write_text('Production not found')
+        (tmp_path / 'views' / 'exception.production.html.jinja').write_text('Production exception')
+        app = App(home=tmp_path)
+
+        @app.get('/boom')
+        async def boom(ctx):
+            raise ValueError('Boom')
+
+        with app.test_ua() as t:
+            app.exception_format = 'html'
+            t.get_ok('/boom').status_is(500).body_is('Custom exception: Boom')
+            t.get_ok('/missing').status_is(404).body_is('Custom not found')
+            app.mode = 'production'
+            t.get_ok('/boom').status_is(500).body_is('Production exception')
+            t.get_ok('/missing').status_is(404).body_is('Production not found')
+            app.exception_format = 'json'
+            t.get_ok('/boom').status_is(500).json_is({'error': {'message': 'Internal Server Error'}})
+            t.get_ok('/missing').status_is(404).json_is({'error': {'message': 'Not Found'}})
+            app.exception_format = 'txt'
+            t.get_ok('/boom').status_is(500).body_is('Internal Server Error')
+
+    def test_exception_info(self):
+        info = ExceptionInfo.from_exception(ValueError('No traceback'))
+        assert (info.message, info.frames, info.line, info.context) == ('ValueError: No traceback', [], None, [])
+        try:
+            raise KeyError('x')
+        except KeyError as error:
+            info = ExceptionInfo.from_exception(error)
+        assert info.line is not None
+        assert any("raise KeyError('x')" in code for _, code in info.context)
+
+    def test_http_error_404_renders_not_found(self, tmp_path: Path):
+        (tmp_path / 'views').mkdir()
+        (tmp_path / 'views' / 'not_found.html.jinja').write_text('Custom not found')
+        app = App(home=tmp_path)
+
+        @app.get('/user/:id')
+        async def user(ctx):
+            raise HTTPError(404)
+
+        with app.test_ua() as t:
+            t.get_ok('/user/1').status_is(404).body_is('Not Found')
+            app.exception_format = 'html'
+            t.get_ok('/user/1').status_is(404).body_is('Custom not found')
+
+    def test_status_and_format(self, t):
+        t.get_ok('/teapot').status_is(418).body_like("I'm a Teapot")
+        t.get_ok('/exception-format').status_is(500).json_is('JSON error', '/error/message')
+        t.json_is('ValueError', '/error/name')
+
+
+class TestFiles:
+    def test_send_file(self, tmp_path: Path):
+        (tmp_path / 'files').mkdir()
+        (tmp_path / 'files' / 'report.txt').write_text('Report')
+        (tmp_path / 'secret.txt').write_text('Secret')
+        app = App(home=tmp_path)
+
+        @app.get('/files/*name')
+        async def files(ctx):
+            await ctx.send_file(ctx.stash['name'], directory=ctx.home / 'files')
+
+        @app.get('/download')
+        async def download(ctx):
+            await ctx.send_file(ctx.home / 'files' / 'report.txt', download='Bericht über 2026.txt')
+
+        with app.test_ua() as t:
+            t.get_ok('/files/report.txt').status_is(200).body_is('Report').header_exists_not('Content-Disposition')
+            t.get_ok('/files/..%2Fsecret.txt').status_is(404)
+            t.get_ok('/files/missing.txt').status_is(404)
+            t.get_ok('/download').status_is(200).body_is('Report')
+            t.header_is(
+                'Content-Disposition',
+                'attachment; filename="Bericht _ber 2026.txt"; filename*=UTF-8\'\'Bericht%20%C3%BCber%202026.txt',
+            )

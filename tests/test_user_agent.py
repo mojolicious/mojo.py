@@ -1,0 +1,209 @@
+"""User agent and test user agent."""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mojolicious import (
+    App,
+    Params,
+    UserAgent,
+    UserAgentError,
+)
+
+HOME = Path(__file__).parent / 'support' / 'full_app'
+
+
+@pytest.fixture(scope='module')
+def t():
+    app = App()
+
+    @app.post('/echo')
+    async def echo(ctx):
+        await ctx.render(data=await ctx.req.buffer(), format='txt')
+
+    @app.get('/redirect/:code/:count', code=r'\d+', count=r'\d+')
+    async def redirects(ctx):
+        code, count = int(ctx.stash['code']), int(ctx.stash['count'])
+        if count == 0:
+            body = await ctx.req.text()
+            headers = {name: ctx.req.get(name) for name in ('Authorization', 'Content-Type', 'X-Custom')}
+            return await ctx.render(json={'method': ctx.req.method, 'body': body, 'headers': headers})
+        await ctx.redirect_to('redirects', status=code, code=code, count=count - 1)
+
+    app.any(['POST', 'PUT'], '/redirect/:code/:count', code=r'\d+', count=r'\d+').to(redirects)
+
+    with app.test_ua() as t:
+        yield t
+
+
+class TestUserAgent:
+    def test_redirects(self, t):
+        async def follow(method, status, **options):
+            async with UserAgent(base_url=t.url, max_redirects=5) as ua:
+                ua.add_hook('request', lambda ua, options: options.headers.update({'X-Custom': 'yes'}))
+                res = await ua.request(method, f'/redirect/{status}/2', auth='user:pass', **options)
+                return res.status, await res.json()
+
+        status, data = t.run(follow('POST', 302, body=b'data', headers={'Content-Type': 'text/plain'}))
+        assert status == 200
+        headers = {'Authorization': None, 'Content-Type': None, 'X-Custom': 'yes'}
+        assert data == {'method': 'GET', 'body': '', 'headers': headers}
+        status, data = t.run(follow('PUT', 301, body=b'data'))
+        assert data['method'] == 'GET'
+        assert data['body'] == ''
+        status, data = t.run(follow('POST', 307, body=b'data', headers={'Content-Type': 'text/plain'}))
+        headers = {'Authorization': None, 'Content-Type': 'text/plain', 'X-Custom': 'yes'}
+        assert data == {'method': 'POST', 'body': 'data', 'headers': headers}
+        status, data = t.run(follow('PUT', 308, body=b'data'))
+        assert (data['method'], data['body']) == ('PUT', 'data')
+
+    def test_redirect_limit(self, t):
+        async def follow():
+            async with UserAgent(base_url=t.url, max_redirects=2) as ua:
+                res = await ua.get('/redirect/302/5')
+                return res.status, res.get('Location')
+
+        status, location = t.run(follow())
+        assert status == 302
+        assert location is not None and location.endswith('/redirect/302/2')
+
+    def test_streaming_body(self, t):
+        async def chunks():
+            yield b'Hello '
+            yield b'World'
+
+        async def upload():
+            async with UserAgent(base_url=t.url) as ua:
+                return await (await ua.post('/echo', body=chunks())).text()
+
+        assert t.run(upload()) == 'Hello World'
+
+    def test_connection_error(self):
+        async def request():
+            async with UserAgent(timeout=1) as ua:
+                await ua.get('http://127.0.0.1:1/')
+
+        with pytest.raises(UserAgentError):
+            asyncio.run(request())
+
+    def test_request_options(self):
+        app = App()
+
+        @app.any('/echo')
+        async def echo(ctx):
+            params = await ctx.params()
+            await ctx.render(
+                json={
+                    'body': await ctx.req.text(),
+                    'type': ctx.req.get('Content-Type'),
+                    'auth': ctx.req.userinfo,
+                    'query': params.get_all('q'),
+                }
+            )
+
+        with app.test_ua() as t:
+
+            async def requests() -> list[Any]:
+                async with UserAgent(base_url=t.url) as ua:
+                    yaml = await (await ua.post('/echo', yaml={'a': 1}, auth='sri:pass')).json()
+                    form = await (await ua.post('/echo', form=Params('q=1&q=2'))).json()
+                    query = await (await ua.get('/echo', query=Params('q=x&q=y'))).json()
+                    res = await ua.get('/echo', query={'q': 3})
+                    return [yaml, form['query'], query['query'], repr(res), res.type]
+
+            yaml, form, query, res, content_type = t.run(requests())
+            assert yaml == {'body': 'a: 1\n', 'type': 'text/yaml', 'auth': 'sri:pass', 'query': []}
+            assert form == ['1', '2']
+            assert query == ['x', 'y']
+            assert res == '<UserAgentResponse [200]>'
+            assert content_type == 'application/json; charset=utf-8'
+
+    def test_method_shortcuts(self):
+        app = App()
+
+        @app.any('/method')
+        async def method(ctx):
+            await ctx.res.set('X-Method', ctx.req.method).send(ctx.req.method)
+
+        with app.test_ua() as t:
+
+            async def requests() -> list[str | None]:
+                async with UserAgent(base_url=t.url) as ua:
+                    methods = [ua.delete, ua.get, ua.head, ua.options, ua.patch, ua.post, ua.put, ua.query]
+                    return [(await method('/method')).get('X-Method') for method in methods]
+
+            assert t.run(requests()) == ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT', 'QUERY']
+
+    def test_max_response_size(self):
+        app = App()
+
+        @app.get('/')
+        async def index(ctx):
+            await ctx.render(text='x' * 100)
+
+        with app.test_ua() as t:
+
+            async def request(size: int) -> int:
+                async with UserAgent(base_url=t.url, max_response_size=size) as ua:
+                    return len(await (await ua.get('/')).buffer())
+
+            assert t.run(request(100)) == 100
+            with pytest.raises(UserAgentError, match='Maximum response size exceeded'):
+                t.run(request(99))
+
+
+class TestTestUserAgent:
+    def test_errors_and_assertions(self):
+        app = App()
+
+        @app.get('/')
+        async def index(ctx):
+            await ctx.res.set('X-Test', 'yes').type('text/plain').send('Hello')
+
+        with app.test_ua() as t:
+            with pytest.raises(AssertionError, match='No response yet'):
+                t.status_is(200)
+            with pytest.raises(AssertionError, match='No WebSocket connection yet'):
+                t.send_ok('x')
+            assert isinstance(t.ua, UserAgent)
+            t.get_ok('/').header_exists('X-Test').header_isnt('X-Test', 'no').type_like(r'^text/')
+            t.body_isnt('Bye').body_unlike('Bye').element_exists_not('p').text_unlike('p', 'x')
+            with pytest.raises(AssertionError):
+                t.status_is(404)
+
+    def test_more_assertions(self):
+        app = App()
+
+        @app.get('/')
+        async def index(ctx):
+            await ctx.render(inline='<p class="a">One</p><p class="b">Two</p><a href="/x">X</a>')
+
+        @app.get('/json')
+        async def json_data(ctx):
+            ctx.session['user'] = 'sri'
+            await ctx.render(json={'name': 'mojo.py', 'list': [1, 2]})
+
+        @app.websocket('/ws')
+        async def ws(ctx):
+            ws = await ctx.accept()
+            async for message in ws:
+                await ws.send(json.dumps({'echo': message}))
+
+        @app.get('/user')
+        async def user(ctx):
+            await ctx.render(text=ctx.session.get('user', 'none'))
+
+        with app.test_ua() as t:
+            t.get_ok('/').status_isnt(404).type_isnt('text/plain').type_unlike(r'json').header_unlike('X-Foo', 'x')
+            t.element_count_is('p', 2).element_count_is('div', 0).text_isnt('p', 'Two')
+            t.attr_isnt('a', 'href', '/y').attr_like('a', 'href', r'^/').attr_unlike('a', 'href', r'y')
+            t.get_ok('/json').json_hasnt('/missing').json_like(r'mojo', '/name').json_unlike(r'^\d+$', '/name')
+            t.get_ok('/user').body_is('sri')
+            t.reset_session().get_ok('/user').body_is('none')
+            t.websocket_ok('/ws').send_ok('hi').message_ok().message_isnt('ho').message_unlike(r'^ho')
+            t.json_message_is('hi', '/echo').json_message_has('/echo').json_message_hasnt('/missing')
+            t.json_message_like(r'^h', '/echo').json_message_unlike(r'^x', '/echo').close_ok()

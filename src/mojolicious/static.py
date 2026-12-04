@@ -1,0 +1,152 @@
+"""Static file server."""
+
+import asyncio
+import posixpath
+import re
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import format_datetime, parsedate_to_datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mojolicious.context import Context
+
+CHUNK_SIZE = 64 * 1024
+
+_RANGE_RE = re.compile(r'^bytes=(\d+)?-(\d+)?')
+_ASSET_RE = re.compile(r'^([^.]+)\.([^.]+)\.(.+)$')
+
+
+@dataclass
+class Static:
+    """Serve static files from public directories, with support for range requests and conditional GET.
+
+    >>> app.static.public_paths.insert(0, app.home / 'themes' / 'blue' / 'public')
+    """
+
+    asset_dir: str = 'assets'
+    prefix: str = '/static'
+    public_paths: list[Path] = field(default_factory=lambda: [Path(__file__).parent / 'resources' / 'public'])
+    _assets: dict[str, str] = field(default_factory=dict[str, str], init=False, repr=False)
+
+    def asset_path(self, path: str) -> str:
+        """Get the path for an asset, which might have a checksum in its file name."""
+        path = '/' + path.lstrip('/')
+        return f'{self.prefix}/{self.asset_dir}{self._assets.get(path, path)}'
+
+    async def dispatch(self, ctx: 'Context') -> bool:
+        """Serve a static file for the request if one exists."""
+        req = ctx.req
+        if req.method not in ('GET', 'HEAD') or not req.path.startswith(self.prefix + '/'):
+            return False
+
+        relative = req.path.removeprefix(self.prefix + '/')
+        # Only canonical paths are allowed, URLs always use forward slashes, even on Windows
+        normalized = posixpath.normpath(relative)
+        if relative != normalized or normalized.startswith('..') or '\\' in relative:
+            return False
+
+        for directory in self.public_paths:
+            file = directory / relative
+            if not file.is_file():
+                continue
+            # Development assets will be rebuilt a lot, do not let browsers cache them
+            if ctx.app.mode == 'development' and relative.startswith(self.asset_dir + '/'):
+                ctx.res.set('Cache-Control', 'no-cache')
+            await self.serve_file(ctx, file)
+            return True
+        return False
+
+    def file_path(self, path: str) -> str:
+        """Get the path for a static file."""
+        return self.prefix + '/' + path.lstrip('/')
+
+    def is_fresh(self, ctx: 'Context', *, etag: str | None = None, last_modified: datetime | None = None) -> bool:
+        """Set `ETag` and `Last-Modified` headers and check if the client already has a fresh copy of the resource."""
+        req, res = ctx.req, ctx.res
+        if etag is not None:
+            res.set('ETag', f'"{etag}"')
+        if last_modified is not None:
+            res.set('Last-Modified', format_datetime(last_modified.astimezone(UTC), usegmt=True))
+
+        # Weak comparison, because proxies like nginx turn ETags into weak ones when compressing responses
+        if etag is not None and (if_none_match := req.get('If-None-Match')) is not None:
+            for match in re.split(r'\s*,\s*', if_none_match):
+                if match.removeprefix('W/').replace('"', '') in (etag, '*'):
+                    return True
+
+        if last_modified is not None and (if_modified_since := req.get('If-Modified-Since')) is not None:
+            try:
+                since = parsedate_to_datetime(if_modified_since)
+            except (TypeError, ValueError):
+                return False
+            # HTTP dates have no microseconds
+            return since >= last_modified.replace(microsecond=0)
+
+        return False
+
+    async def serve_file(self, ctx: 'Context', file: Path) -> None:
+        """Serve a file."""
+        app, res = ctx.app, ctx.res
+        if await app.hooks.run_hook('static:before', ctx, file) is True:
+            return
+
+        stat = file.stat()
+        length = stat.st_size
+        content_type = app.mime.ext_type(file.suffix.lstrip('.')) or 'application/octet-stream'
+        res.set('Accept-Ranges', 'bytes')
+
+        # Size too, because reproducible builds often give all files the same modification time
+        last_modified = datetime.fromtimestamp(stat.st_mtime, UTC)
+        if self.is_fresh(ctx, etag=f'{int(stat.st_mtime * 1000)}-{length}', last_modified=last_modified):
+            return await res.status(304).send()
+
+        # Entire file
+        if (range_header := ctx.req.get('Range')) is None:
+            return await res.status(200).length(length).type(content_type).send(_read_file(file, 0, length))
+
+        # Empty file or invalid range
+        if length == 0 or (match := _RANGE_RE.match(range_header)) is None:
+            return await res.status(416).send()
+        start = int(match.group(1)) if match.group(1) is not None else None
+        end = int(match.group(2)) if match.group(2) is not None else None
+
+        # Suffix range for the last bytes of the file
+        if start is None and end is not None:
+            start, end = max(length - end, 0), length - 1
+        start = start or 0
+        if end is None or end >= length:
+            end = length - 1
+        if start > end:
+            return await res.status(416).send()
+
+        res.status(206).length(end - start + 1).type(content_type).set('Content-Range', f'bytes {start}-{end}/{length}')
+        await res.send(_read_file(file, start, end - start + 1))
+
+    def warmup(self) -> None:
+        """Index assets with checksums in their names, usually called automatically."""
+        self._assets = {}
+        for public in self.public_paths:
+            assets = public / self.asset_dir
+            if not assets.is_dir():
+                continue
+            for file in sorted(assets.rglob('*')):
+                if not file.is_file() or (match := _ASSET_RE.match(file.name)) is None:
+                    continue
+                parent = file.parent.relative_to(assets).as_posix()
+                short = '/' + (f'{parent}/' if parent != '.' else '') + f'{match.group(1)}.{match.group(3)}'
+                if short not in self._assets or match.group(2) == 'development':
+                    self._assets[short] = '/' + file.relative_to(assets).as_posix()
+
+
+async def _read_file(file: Path, start: int, length: int) -> AsyncIterator[bytes]:
+    handle = await asyncio.to_thread(file.open, 'rb')
+    try:
+        await asyncio.to_thread(handle.seek, start)
+        while length > 0 and (chunk := await asyncio.to_thread(handle.read, min(CHUNK_SIZE, length))):
+            length -= len(chunk)
+            yield chunk
+    finally:
+        handle.close()

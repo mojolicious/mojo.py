@@ -1,0 +1,345 @@
+"""HTTP and WebSocket user agent, the only module that uses `httpx2`."""
+
+import base64
+import json as _json
+import ssl
+from collections.abc import AsyncGenerator, AsyncIterable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import wsproto.events
+import yaml as _yaml
+from httpx2.websockets import (
+    AsyncWebSocketSession,
+    WebSocketDisconnect,
+    WebSocketNetworkError,
+    WebSocketUpgradeError,
+)
+
+from mojolicious.hooks import Hooks
+from mojolicious.params import Params
+from mojolicious.renderer import UNSET
+from mojolicious.user_agent.response import UserAgentError, UserAgentResponse
+from mojolicious.version import __version__
+from mojolicious.websocket import WebSocket
+
+type FileUpload = Path | tuple[str, bytes] | tuple[str, bytes, str]
+type Query = Mapping[str, Any] | Params
+
+
+@dataclass
+class RequestOptions:
+    """Options for a single request, can be modified by `request` hooks."""
+
+    method: str
+    url: str
+    headers: dict[str, str] = field(default_factory=dict[str, str])
+    query: Query | None = None
+    body: bytes | AsyncIterable[bytes] | None = None
+    json: Any = UNSET
+    yaml: Any = UNSET
+    form: Query | None = None
+    files: Mapping[str, FileUpload] | None = None
+    auth: str | None = None
+    stream: bool = False
+
+
+@dataclass
+class WebSocketOptions:
+    """Options for a WebSocket connection, can be modified by `websocket` hooks."""
+
+    url: str
+    headers: dict[str, str] = field(default_factory=dict[str, str])
+    query: Query | None = None
+    json: bool = False
+    protocols: list[str] = field(default_factory=list[str])
+    auth: str | None = None
+
+
+class UserAgent:
+    """Async HTTP and WebSocket user agent with cookie support.
+
+    >>> async with UserAgent() as ua:
+    ...     res = await ua.get('https://mojolicious.org')
+    ...     print((await res.html()).at('title').text())
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str = '',
+        ca: str | None = None,
+        cert: str | None = None,
+        connect_timeout: float | None = 10.0,
+        insecure: bool = False,
+        key: str | None = None,
+        max_redirects: int = 0,
+        max_response_size: int | None = 2 * 1024 * 1024 * 1024,
+        name: str = f'mojo.py/{__version__}',
+        proxy: str | None = None,
+        timeout: float | None = 60.0,
+        uds: str | None = None,
+    ) -> None:
+        self.base_url = base_url
+        self.hooks = Hooks()
+        self.max_redirects = max_redirects
+        self.max_response_size = max_response_size
+        self.name = name
+        verify = _verify(ca, cert, key, insecure)
+        transport = httpx2.AsyncHTTPTransport(uds=uds, verify=verify) if uds is not None else None
+        self._client = httpx2.AsyncClient(
+            base_url=base_url,
+            proxy=proxy,
+            timeout=httpx2.Timeout(timeout, connect=connect_timeout),
+            transport=transport,
+            verify=verify,
+        )
+
+    async def __aenter__(self) -> 'UserAgent':
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        """Close all connections."""
+        await self._client.aclose()
+
+    def add_hook(self, name: str, fn: Any) -> None:
+        """Add a `request` or `websocket` hook, it gets the user agent and the options, which it can modify."""
+        self.hooks.add_hook(name, fn)
+
+    def clear_cookies(self) -> None:
+        """Forget all cookies."""
+        self._client.cookies.clear()
+
+    async def delete(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `DELETE` request."""
+        return await self.request('DELETE', url, **options)
+
+    async def get(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `GET` request."""
+        return await self.request('GET', url, **options)
+
+    async def head(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `HEAD` request."""
+        return await self.request('HEAD', url, **options)
+
+    async def options(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform an `OPTIONS` request."""
+        return await self.request('OPTIONS', url, **options)
+
+    async def patch(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `PATCH` request."""
+        return await self.request('PATCH', url, **options)
+
+    async def post(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `POST` request."""
+        return await self.request('POST', url, **options)
+
+    async def put(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `PUT` request."""
+        return await self.request('PUT', url, **options)
+
+    async def query(self, url: str, **options: Any) -> UserAgentResponse:
+        """Perform a `QUERY` request."""
+        return await self.request('QUERY', url, **options)
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        query: Query | None = None,
+        body: str | bytes | AsyncIterable[bytes] | None = None,
+        json: Any = UNSET,
+        yaml: Any = UNSET,
+        form: Query | None = None,
+        files: Mapping[str, FileUpload] | None = None,
+        auth: str | None = None,
+        stream: bool = False,
+    ) -> UserAgentResponse:
+        """Perform an HTTP request, the body is read lazily if `stream` is enabled.
+
+        >>> res = await ua.post('/search', form={'q': 'mojo'}, headers={'Accept': 'application/json'})
+        >>> res = await ua.post('/upload', form={'title': 'Hi'}, files={'file': Path('test.txt')})
+        """
+        options = RequestOptions(
+            method=method.upper(), url=url, headers=dict(headers or {}), query=query,
+            body=body.encode() if isinstance(body, str) else body, json=json, yaml=yaml, form=form, files=files,
+            auth=auth, stream=stream,
+        )  # fmt: skip
+        await self.hooks.run_hook('request', self, options)
+
+        request_headers = {'User-Agent': self.name, **options.headers}
+        if options.auth is not None:
+            request_headers['Authorization'] = 'Basic ' + base64.b64encode(options.auth.encode()).decode()
+        content: bytes | AsyncIterable[bytes] | None = options.body
+        data: dict[str, Any] | None = None
+        files_data: dict[str, tuple[str, bytes] | tuple[str, bytes, str]] | None = None
+        if options.json is not UNSET:
+            content = _json.dumps(options.json).encode()
+            request_headers.setdefault('Content-Type', 'application/json')
+        elif options.yaml is not UNSET:
+            content = _yaml.safe_dump(options.yaml).encode()
+            request_headers.setdefault('Content-Type', 'text/yaml')
+        elif options.files is not None:
+            data = _form_data(options.form)
+            files_data = {name: _file(upload) for name, upload in options.files.items()}
+        elif options.form is not None:
+            data = _form_data(options.form)
+
+        request = self._client.build_request(
+            options.method, options.url, params=_query(options.query), headers=request_headers, content=content,
+            data=data, files=files_data,
+        )  # fmt: skip
+        try:
+            response = await self._client.send(request, stream=True)
+            for _ in range(self.max_redirects):
+                if (redirect := _redirect(request, response)) is None:
+                    break
+                await response.aclose()
+                request = self._client.build_request(**redirect)
+                response = await self._client.send(request, stream=True)
+        except httpx2.HTTPError as error:
+            raise UserAgentError(str(error)) from error
+
+        res = UserAgentResponse(response)
+        res.max_message_size = self.max_response_size
+        if not options.stream:
+            await res.buffer()
+        return res
+
+    @asynccontextmanager
+    async def websocket(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        query: Query | None = None,
+        json: bool = False,
+        protocols: list[str] | None = None,
+        auth: str | None = None,
+    ) -> AsyncGenerator[WebSocket]:
+        """Open a WebSocket connection.
+
+        >>> async with ua.websocket('wss://example.com/echo') as ws:
+        ...     await ws.send('Hello!')
+        ...     print(await ws.receive())
+        """
+        options = WebSocketOptions(
+            url=url, headers=dict(headers or {}), query=query, json=json, protocols=protocols or [], auth=auth
+        )
+        await self.hooks.run_hook('websocket', self, options)
+
+        request_headers = {'User-Agent': self.name, **options.headers}
+        if options.auth is not None:
+            request_headers['Authorization'] = 'Basic ' + base64.b64encode(options.auth.encode()).decode()
+        ws_url = options.url.replace('ws://', 'http://', 1).replace('wss://', 'https://', 1)
+        try:
+            async with self._client.websocket(
+                ws_url, params=_query(options.query), headers=request_headers, subprotocols=options.protocols or None
+            ) as session:
+                ws = _ClientWebSocket(session, json_mode=options.json)
+                try:
+                    yield ws
+                finally:
+                    if not ws.is_closed:
+                        await ws.close()
+        except httpx2.HTTPError as error:
+            raise UserAgentError(str(error)) from error
+        except WebSocketUpgradeError as error:
+            raise UserAgentError(f'WebSocket handshake failed with status {error.response.status_code}') from error
+
+
+class _ClientWebSocket(WebSocket):
+    """WebSocket connection of the user agent, with the same API as server-side connections."""
+
+    def __init__(self, session: AsyncWebSocketSession, *, json_mode: bool) -> None:
+        self._session = session
+        self._fragments: list[str | bytes] = []
+        super().__init__(self._receive_event, self._send_event, json_mode=json_mode)
+        self.protocol = session.subprotocol
+
+    async def _receive_event(self) -> dict[str, Any]:
+        while True:
+            try:
+                event = await self._session.receive()
+            except WebSocketDisconnect as error:
+                return {'type': 'websocket.disconnect', 'code': error.code or 1005, 'reason': error.reason or ''}
+            except WebSocketNetworkError:
+                return {'type': 'websocket.disconnect', 'code': 1006}
+            if isinstance(event, wsproto.events.CloseConnection):
+                return {'type': 'websocket.disconnect', 'code': event.code, 'reason': event.reason or ''}
+            if isinstance(event, wsproto.events.Message):
+                self._fragments.append(event.data)  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+                if not event.message_finished:
+                    continue
+                fragments, self._fragments = self._fragments, []
+                if isinstance(event, wsproto.events.TextMessage):
+                    return {'type': 'websocket.receive', 'text': ''.join(p for p in fragments if isinstance(p, str))}
+                return {'type': 'websocket.receive', 'bytes': b''.join(p for p in fragments if isinstance(p, bytes))}
+
+    async def _send_event(self, message: Any) -> None:
+        if message['type'] == 'websocket.close':
+            await self._session.close(message.get('code', 1000), message.get('reason') or None)
+        elif 'bytes' in message:
+            await self._session.send_bytes(message['bytes'])
+        else:
+            await self._session.send_text(message['text'])
+
+
+def _redirect(request: httpx2.Request, response: httpx2.Response) -> dict[str, Any] | None:
+    """Build the follow-up request for a redirect, `301`, `302` and `303` turn into `GET` without a body, while `307`
+    and `308` repeat the request, and credentials are never forwarded."""
+    status = response.status_code
+    if status not in (301, 302, 303, 307, 308) or (location := response.headers.get('Location')) is None:
+        return None
+    headers = httpx2.Headers(request.headers)
+    for name in ('Authorization', 'Cookie', 'Host', 'Referer'):
+        headers.pop(name, None)
+    url = response.url.join(location)
+    if status in (307, 308):
+        return {'method': request.method, 'url': url, 'headers': headers, 'content': request.content}
+    for name in [name for name in headers if name.lower().startswith('content-')]:
+        headers.pop(name)
+    return {'method': 'HEAD' if request.method == 'HEAD' else 'GET', 'url': url, 'headers': headers}
+
+
+def _verify(ca: str | None, cert: str | None, key: str | None, insecure: bool) -> ssl.SSLContext | bool:
+    if cert is None and ca is None:
+        return not insecure
+    context = ssl.create_default_context(cafile=ca)
+    if insecure:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    if cert is not None:
+        context.load_cert_chain(cert, key)
+    return context
+
+
+def _file(upload: FileUpload) -> tuple[str, bytes] | tuple[str, bytes, str]:
+    return (upload.name, upload.read_bytes()) if isinstance(upload, Path) else upload
+
+
+def _form_data(form: Query | None) -> dict[str, Any] | None:
+    if form is None:
+        return None
+    if isinstance(form, Params):
+        result: dict[str, list[str]] = {}
+        for name, value in form:
+            result.setdefault(name, []).append(value)
+        return result
+    return dict(form)
+
+
+def _query(query: Query | None) -> httpx2.QueryParams | None:
+    if query is None:
+        return None
+    if isinstance(query, Params):
+        return httpx2.QueryParams(list(query))
+    return httpx2.QueryParams([(name, str(value)) for name, value in query.items()])

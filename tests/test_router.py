@@ -1,0 +1,85 @@
+"""Router, routes, conditions, and controllers (patterns are tested in test_pattern.py)."""
+
+from pathlib import Path
+
+import pytest
+
+from mojolicious import (
+    App,
+)
+from mojolicious.router import Plan
+
+HOME = Path(__file__).parent / 'support' / 'full_app'
+
+
+@pytest.fixture(scope='module')
+def t():
+    app = App(home=HOME)
+    app.router.namespaces = ['support.full_app.controllers']
+    app.get('/missing-controller').to('missing#action')
+    app.get('/missing-action').to('example#missing')
+    app.get('/firefox').requires('agent', r'Firefox').to(lambda ctx: ctx.render(text='Firefox'))
+    with app.test_ua() as t:
+        yield t
+
+
+class TestRouter:
+    def test_routes(self):
+        app = App()
+        foo = app.any('/foo', lambda ctx: ctx.render(text='Function argument'))
+        assert repr(foo) == "<Route '/foo'>"
+        app.options('/opt').to(lambda ctx: ctx.render(text='Options'))
+        app.patch('/patch').to(lambda ctx: ctx.render(text='Patch'))
+        app.query('/query').to(lambda ctx: ctx.render(text='Query'))
+        app.under('/nothing').get('/here').to(lambda ctx: ctx.render(text='Under without action'))
+        nested = app.any('/nested')
+        nested.get('/a').to(lambda ctx: ctx.render(text='A'))
+        nested.get('/a/b').to(lambda ctx: ctx.render(text='B'))
+        removed = app.get('/removed').to(lambda ctx: ctx.render(text='Removed'))
+        removed.remove()
+        assert removed.parent is None
+        assert app.router.find('foo') is foo
+        assert Plan().render() == ('', False)
+
+        with app.test_ua() as t:
+            t.get_ok('/foo').body_is('Function argument')
+            t.options_ok('/opt').body_is('Options')
+            t.patch_ok('/patch').body_is('Patch')
+            t.query_ok('/query').body_is('Query')
+            t.get_ok('/nothing/here').body_is('Under without action')
+            t.get_ok('/nested/a/b').body_is('B')
+            t.get_ok('/removed').status_is(404)
+
+    def test_conditions(self):
+        app = App()
+        app.router.add_condition('never', lambda ctx, requirement: False)
+        app.get('/never').requires('never', True).to(lambda ctx: ctx.render(text='Never'))
+        app.get('/missing').requires('missing', True).to(lambda ctx: ctx.render(text='Missing'))
+        app.get('/headers').requires('headers', {'X-Test': r'^yes$', 'X-Other': 'a'}).to(
+            lambda ctx: ctx.render(text='Headers')
+        )
+
+        with app.test_ua() as t:
+            t.get_ok('/never').status_is(404)
+            t.get_ok('/missing').status_is(500).body_like('Condition "missing" does not exist')
+            t.get_ok('/headers', headers={'X-Test': 'yes', 'X-Other': 'abc'}).body_is('Headers')
+            t.get_ok('/headers', headers={'X-Test': 'no', 'X-Other': 'abc'}).status_is(404)
+            t.get_ok('/headers', headers={'X-Test': 'yes'}).status_is(404)
+
+    def test_broken_controller(self, tmp_path: Path, monkeypatch):
+        (tmp_path / 'broken_controllers').mkdir()
+        (tmp_path / 'broken_controllers' / 'broken.py').write_text('import missing_dependency_module\n')
+        monkeypatch.syspath_prepend(str(tmp_path))
+        app = App()
+        app.router.namespaces = ['broken_controllers']
+        app.get('/').to('broken#index')
+        with app.test_ua() as t:
+            t.get_ok('/').status_is(500).body_like("No module named 'missing_dependency_module'")
+
+    def test_missing_controllers_and_actions(self, t):
+        t.get_ok('/missing-controller').status_is(500).body_like('Controller "missing" does not exist')
+        t.get_ok('/missing-action').status_is(500).body_like('Action "missing" does not exist')
+
+    def test_agent_condition(self, t):
+        t.get_ok('/firefox', headers={'User-Agent': 'Mozilla/5.0 Firefox/150.0'}).body_is('Firefox')
+        t.get_ok('/firefox', headers={'User-Agent': 'curl/9.0'}).status_is(404)

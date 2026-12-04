@@ -1,0 +1,1 @@
+{% call tags.form_for('save') %}{{ tags.csrf_field() }}{{ tags.text_field('name') }}{{ tags.check_box('agree') }}{{ tags.select_field('color', ['red', ('b', 'blue')]) }}{{ tags.submit_button() }}{% endcall %}

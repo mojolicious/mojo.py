@@ -1,0 +1,189 @@
+"""Route patterns with placeholders that compile to regular expressions."""
+
+import re
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from typing import Any
+
+type PlaceholderType = str | re.Pattern[str] | list[str]
+
+
+class _Op(Enum):
+    PLACEHOLDER = auto()
+    RELAXED = auto()
+    SLASH = auto()
+    TEXT = auto()
+    WILDCARD = auto()
+
+
+@dataclass(slots=True)
+class _Token:
+    op: _Op
+    value: str = ''
+    type: str | None = None
+
+
+@dataclass(slots=True)
+class Match:
+    """Result of a partial pattern match."""
+
+    captures: dict[str, Any]
+    remainder: str
+
+
+@dataclass
+class Pattern:
+    """Route pattern, like `/user/:id` or `/files/*path`.
+
+    >>> Pattern('/user/:id').match('/user/23', is_endpoint=True)
+    {'id': '23'}
+    """
+
+    unparsed: str = ''
+    constraints: dict[str, PlaceholderType] = field(default_factory=dict[str, PlaceholderType])
+    defaults: dict[str, Any] = field(default_factory=dict[str, Any])
+    types: dict[str, PlaceholderType] = field(default_factory=dict[str, PlaceholderType])
+    placeholders: list[str] = field(default_factory=list[str], init=False)
+    _ast: list[_Token] = field(default_factory=list[_Token], init=False, repr=False)
+    regex: re.Pattern[str] | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.parse(self.unparsed)
+
+    def match(self, path: str, *, is_endpoint: bool) -> dict[str, Any] | None:
+        """Match the whole path and return the captured placeholder values."""
+        result = self.match_partial(path, is_endpoint=is_endpoint)
+        if result is None or result.remainder not in ('', '/'):
+            return None
+        return result.captures
+
+    def match_partial(self, path: str, *, is_endpoint: bool) -> Match | None:
+        """Match the start of a path and return the captured placeholder values together with the remainder."""
+        if self.regex is None:
+            self.regex = self._compile(is_endpoint)
+        if (match := self.regex.match(path)) is None:
+            return None
+
+        captures = dict(self.defaults)
+        for name, value in zip([*self.placeholders, 'ext'], match.groups(), strict=False):
+            if value is not None:
+                captures[name] = value
+        return Match(captures, path[match.end() :])
+
+    def parse(self, path: str) -> 'Pattern':
+        """Parse a pattern."""
+        self.unparsed = re.sub(r'/$', '', re.sub(r'^/*|/+', '/', path))
+        self.placeholders = []
+        self._ast = []
+        self.regex = None
+        self._tokenize()
+        return self
+
+    def render(self, values: dict[str, Any], *, is_endpoint: bool) -> str:
+        """Render the pattern into a path with placeholder values."""
+        optional = values.get('ext') is None
+        parts: list[str] = []
+        for token in self._ast:
+            if token.op is _Op.SLASH:
+                if not optional:
+                    parts.insert(0, '/')
+            elif token.op is _Op.TEXT:
+                parts.insert(0, token.value)
+                optional = False
+            else:
+                has_default = token.value in self.defaults
+                default = self.defaults.get(token.value)
+                value = values.get(token.value, default)
+                if not has_default or default != value:
+                    optional = False
+                if not optional:
+                    parts.insert(0, '' if value is None else str(value))
+
+        path = ''.join(parts)
+        return f'{path}.{values["ext"]}' if is_endpoint and values.get('ext') is not None else path
+
+    def _compile(self, with_extension: bool) -> re.Pattern[str]:
+        parts: list[str] = []
+        block = ''
+        optional = True
+
+        for token in self._ast:
+            if token.op is _Op.SLASH:
+                parts.insert(0, f'(?:/{block})?' if optional else f'/{block}')
+                block = ''
+                optional = True
+                continue
+
+            if token.op is _Op.TEXT:
+                part = re.escape(token.value)
+                optional = False
+            else:
+                if token.type is not None:
+                    part = self._compile_type(self.types.get(token.type, '?!'))
+                elif self.constraints.get(token.value) is not None:
+                    part = self._compile_type(self.constraints[token.value])
+                elif token.op is _Op.WILDCARD:
+                    part = '(.*)'
+                elif token.op is _Op.RELAXED:
+                    part = '([^/]+)'
+                else:
+                    part = '([^/.]+)'
+
+                if token.value in self.defaults:
+                    part += '?'
+                else:
+                    optional = False
+
+            block = part + block
+
+        if with_extension and (ext := self.constraints.get('ext')) is not None:
+            regex = r'\.' + self._compile_type(ext)
+            parts.append(f'/?(?:{regex})?$' if 'ext' in self.defaults else f'/?{regex}$')
+
+        return re.compile(''.join(parts), re.DOTALL)
+
+    @staticmethod
+    def _compile_type(value: PlaceholderType) -> str:
+        if isinstance(value, re.Pattern):
+            return f'({value.pattern})'
+        if isinstance(value, str):
+            return f'({value})'
+        return '(' + '|'.join(re.escape(alternative) for alternative in sorted(value, reverse=True)) + ')'
+
+    def _tokenize(self) -> None:
+        in_name = False
+        ast = self._ast
+
+        for char in self.unparsed:
+            if char == '<':
+                ast.append(_Token(_Op.PLACEHOLDER))
+                in_name = True
+            elif char == '>':
+                in_name = False
+            elif not in_name and char == ':':
+                ast.append(_Token(_Op.PLACEHOLDER))
+                in_name = True
+            elif not in_name and char in '#*':
+                ast.append(_Token(_Op.RELAXED if char == '#' else _Op.WILDCARD))
+                in_name = True
+            elif char == '/':
+                ast.append(_Token(_Op.SLASH))
+                in_name = False
+            elif in_name or ast[-1].op is _Op.TEXT:
+                ast[-1].value += char
+            else:
+                ast.append(_Token(_Op.TEXT, char))
+
+        for token in ast:
+            if token.op in (_Op.SLASH, _Op.TEXT):
+                continue
+            if token.value.startswith('#'):
+                token.op = _Op.RELAXED
+            elif token.value.startswith('*'):
+                token.op = _Op.WILDCARD
+            name, _, type_name = token.value.lstrip(':#*').partition(':')
+            token.value = name
+            token.type = type_name or None
+            self.placeholders.append(name)
+
+        ast.reverse()

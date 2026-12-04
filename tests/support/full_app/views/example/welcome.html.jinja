@@ -1,0 +1,5 @@
+{% set layout = 'default' %}
+{% call content_for('head') %}<meta name="x" content="y">{% endcall %}
+<h1>{{ greeting }}</h1>
+{{ include('partials/menu', active='home') }}
+<p>{{ tags.link_to('index', 'Home', class_='nav') }}</p>

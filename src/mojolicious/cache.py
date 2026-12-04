@@ -1,0 +1,24 @@
+"""Naive in-memory cache."""
+
+
+class Cache[T]:
+    """Cache with a maximum size, the oldest entries are removed first."""
+
+    def __init__(self, max_size: int = 100) -> None:
+        self.max_size = max_size
+        self._entries: dict[str, T] = {}
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, key: str) -> T | None:
+        """Get a cached value."""
+        return self._entries.get(key)
+
+    def set(self, key: str, value: T) -> None:
+        """Cache a value."""
+        if self.max_size <= 0:
+            return
+        while len(self._entries) >= self.max_size:
+            del self._entries[next(iter(self._entries))]
+        self._entries[key] = value

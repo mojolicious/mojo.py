@@ -1,0 +1,217 @@
+"""Route patterns."""
+
+from urllib.parse import unquote
+
+import pytest
+
+from mojolicious.router import Pattern
+
+
+def test_text_pattern():
+    pattern = Pattern('/test/123')
+    assert pattern.match('/test/123', is_endpoint=False) == {}
+    assert pattern.match('/test', is_endpoint=False) is None
+
+
+def test_placeholders_and_default_value():
+    pattern = Pattern('/test/<controller>/:action', defaults={'action': 'index'})
+    assert pattern.match('/test/foo/bar', is_endpoint=True) == {'controller': 'foo', 'action': 'bar'}
+    assert pattern.match('/test/foo', is_endpoint=False) == {'controller': 'foo', 'action': 'index'}
+    assert pattern.match('/test/foo/', is_endpoint=False) == {'controller': 'foo', 'action': 'index'}
+    assert pattern.match('/test/', is_endpoint=False) is None
+    assert pattern.render({'controller': 'foo'}, is_endpoint=False) == '/test/foo'
+
+    pattern = Pattern().parse('/foo/:bar')
+    pattern.defaults['bar'] = 'baz'
+    assert pattern.match('/foo/bar', is_endpoint=False) == {'bar': 'bar'}
+    assert pattern.match('/foo', is_endpoint=False) == {'bar': 'baz'}
+
+
+def test_optional_placeholder_in_the_middle():
+    pattern = Pattern('/test<name>123', defaults={'name': 'foo'})
+    assert pattern.match('/test123', is_endpoint=True) == {'name': 'foo'}
+    assert pattern.match('/testbar123', is_endpoint=True) == {'name': 'bar'}
+    assert pattern.match('/test/123', is_endpoint=False) is None
+    assert pattern.render({}, is_endpoint=False) == '/testfoo123'
+    assert pattern.render({'name': 'bar'}, is_endpoint=False) == '/testbar123'
+
+    pattern = Pattern('/test/:name/123', defaults={'name': 'foo'})
+    assert pattern.match('/test/123', is_endpoint=True) == {'name': 'foo'}
+    assert pattern.match('/test/bar/123', is_endpoint=True) == {'name': 'bar'}
+    assert pattern.match('/test', is_endpoint=False) is None
+    assert pattern.render({}, is_endpoint=False) == '/test/foo/123'
+    assert pattern.render({'name': 'bar'}, is_endpoint=False) == '/test/bar/123'
+
+
+def test_multiple_optional_placeholders_in_the_middle():
+    pattern = Pattern('/test/:a/123/:b/456', defaults={'a': 'a', 'b': 'b'})
+    assert pattern.match('/test/123/456', is_endpoint=True) == {'a': 'a', 'b': 'b'}
+    assert pattern.match('/test/c/123/456', is_endpoint=True) == {'a': 'c', 'b': 'b'}
+    assert pattern.match('/test/123/c/456', is_endpoint=True) == {'a': 'a', 'b': 'c'}
+    assert pattern.match('/test/c/123/d/456', is_endpoint=True) == {'a': 'c', 'b': 'd'}
+    assert pattern.render({}, is_endpoint=False) == '/test/a/123/b/456'
+    assert pattern.render({'a': 'c', 'b': 'd'}, is_endpoint=False) == '/test/c/123/d/456'
+
+
+def test_root():
+    pattern = Pattern('/', defaults={'action': 'index'})
+    assert pattern.unparsed == ''
+    assert pattern.match('/test/foo/bar', is_endpoint=False) is None
+    assert pattern.match('/', is_endpoint=False) == {'action': 'index'}
+    assert pattern.render({}, is_endpoint=False) == ''
+    assert pattern.render({'ext': 'txt'}, is_endpoint=True) == '.txt'
+
+
+def test_constraints():
+    pattern = Pattern(
+        '/test/<controller>/:action/<id>', constraints={'id': r'\d+'}, defaults={'action': 'index', 'id': 1}
+    )
+    assert pattern.match('/test/foo/bar/203', is_endpoint=False) == {'controller': 'foo', 'action': 'bar', 'id': '203'}
+    assert pattern.match('/test/foo/bar/baz', is_endpoint=False) is None
+    assert pattern.render({'controller': 'zzz', 'action': 'index', 'id': 13}, is_endpoint=False) == '/test/zzz/index/13'
+    assert pattern.render({'controller': 'zzz'}, is_endpoint=False) == '/test/zzz'
+
+
+def test_quoted_placeholders():
+    pattern = Pattern('/<:controller>test/<action>', defaults={'action': 'index'})
+    assert pattern.match('/footest/bar', is_endpoint=False) == {'controller': 'foo', 'action': 'bar'}
+    assert pattern.render({'controller': 'zzz', 'action': 'lala'}, is_endpoint=False) == '/zzztest/lala'
+    assert pattern.match('/test/lala', is_endpoint=False) is None
+
+
+def test_relaxed_and_wildcard():
+    pattern = Pattern('/test/#controller/:action')
+    assert pattern.match('/test/foo.bar/baz', is_endpoint=False) == {'controller': 'foo.bar', 'action': 'baz'}
+    assert pattern.render({'controller': 'foo.bar', 'action': 'baz'}, is_endpoint=False) == '/test/foo.bar/baz'
+    assert Pattern('/test/<#groovy>').match('/test/foo.bar', is_endpoint=False) == {'groovy': 'foo.bar'}
+
+    pattern = Pattern('/test/<:controller>/<*action>')
+    assert pattern.match('/test/foo/bar.baz/yada', is_endpoint=False) == {'controller': 'foo', 'action': 'bar.baz/yada'}
+    pattern = Pattern('/tset/:controller/*action')
+    assert pattern.match('/tset/foo/bar.baz/yada', is_endpoint=False) == {'controller': 'foo', 'action': 'bar.baz/yada'}
+    assert (
+        pattern.render({'controller': 'foo', 'action': 'bar.baz/yada'}, is_endpoint=False) == '/tset/foo/bar.baz/yada'
+    )
+
+
+def test_zero():
+    pattern = Pattern('/:id')
+    assert pattern.render({'id': 0}, is_endpoint=False) == '/0'
+    pattern.defaults = {'id': 0}
+    assert pattern.render({}, is_endpoint=False) == ''
+    assert pattern.render({'id': 0}, is_endpoint=False) == ''
+    assert pattern.render({'id': 1}, is_endpoint=False) == '/1'
+    assert pattern.match('/0', is_endpoint=False) == {'id': '0'}
+
+
+def test_regex_characters():
+    pattern = Pattern('/:test')
+    assert pattern.match('/test(test)(\\Qtest\\E)(', is_endpoint=False) == {'test': 'test(test)(\\Qtest\\E)('}
+    pattern = Pattern('/.+<:test>')
+    assert pattern.match('/.+test', is_endpoint=False) == {'test': 'test'}
+    assert pattern.render({'test': '23'}, is_endpoint=False) == '/.+23'
+
+
+@pytest.mark.parametrize('value', [unquote('abc%3Ccba'), unquote('abc%3Ecba'), unquote('abc%25cba'), 'abc%20cba'])
+def test_unusual_values(value: str):
+    pattern = Pattern('/:test')
+    assert pattern.match(f'/{value}', is_endpoint=False) == {'test': value}
+    assert pattern.render({'test': value}, is_endpoint=False) == f'/{value}'
+
+
+def test_extension_detection():
+    pattern = Pattern('/test', defaults={'action': 'index'}, constraints={'ext': ['xml', 'html']})
+    assert pattern.match('/test.xml', is_endpoint=True) == {'action': 'index', 'ext': 'xml'}
+    assert pattern.match('/test.html', is_endpoint=True) == {'action': 'index', 'ext': 'html'}
+    assert pattern.match('/test.json', is_endpoint=False) is None
+
+    pattern = Pattern('/test.json', defaults={'action': 'index'})
+    assert pattern.match('/test.json', is_endpoint=True) == {'action': 'index'}
+    assert pattern.match('/test', is_endpoint=False) is None
+
+    pattern = Pattern('/test', defaults={'action': 'index'})
+    assert pattern.match('/test.xml', is_endpoint=False) is None
+    assert pattern.match('/test', is_endpoint=False) == {'action': 'index'}
+
+    pattern = Pattern('/test', constraints={'ext': 'txt'}, defaults={'ext': None})
+    assert pattern.match('/test.txt', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/test', is_endpoint=True) == {'ext': None}
+    assert pattern.match('/test.xml', is_endpoint=False) is None
+
+
+def test_versioned_pattern():
+    pattern = Pattern('/:test/v1.0', defaults={'action': 'index', 'ext': 'html'})
+    result = pattern.match('/foo/v1.0', is_endpoint=True)
+    assert result == {'test': 'foo', 'action': 'index', 'ext': 'html'}
+    assert pattern.render(result, is_endpoint=False) == '/foo/v1.0'
+    assert pattern.render(result, is_endpoint=True) == '/foo/v1.0.html'
+    assert pattern.render({**result, 'ext': None}, is_endpoint=True) == '/foo/v1.0'
+
+    pattern = Pattern('/:test/v1.0', defaults={'a': 'b', 'ext': 'html'}, constraints={'ext': ['gz']})
+    result = pattern.match('/foo/v1.0.gz', is_endpoint=True)
+    assert result == {'test': 'foo', 'a': 'b', 'ext': 'gz'}
+    assert pattern.render(result, is_endpoint=True) == '/foo/v1.0.gz'
+    assert pattern.match('/foo/v2.0', is_endpoint=True) is None
+
+
+def test_special_placeholder_names():
+    pattern = Pattern('/:')
+    assert pattern.match('/foo', is_endpoint=True) == {'': 'foo'}
+    assert pattern.render({'': 'bar'}, is_endpoint=True) == '/bar'
+    assert Pattern('/#').match('/foo.bar', is_endpoint=True) == {'': 'foo.bar'}
+    assert Pattern('/*').match('/foo/bar', is_endpoint=True) == {'': 'foo/bar'}
+    pattern = Pattern('/:/:0')
+    assert pattern.match('/foo/bar', is_endpoint=True) == {'': 'foo', '0': 'bar'}
+    assert pattern.render({'': 'bar', '0': 'baz'}, is_endpoint=True) == '/bar/baz'
+    assert Pattern('/<:>test/<0>').match('/footest/bar', is_endpoint=True) == {'': 'foo', '0': 'bar'}
+    assert Pattern('/<>test').match('/footest', is_endpoint=True) == {'': 'foo'}
+
+
+def test_normalize_slashes():
+    pattern = Pattern(':foo/')
+    assert pattern.match('/bar', is_endpoint=True) == {'foo': 'bar'}
+    assert pattern.render({'foo': 'bar'}, is_endpoint=True) == '/bar'
+    pattern = Pattern('//:foo//bar/')
+    assert pattern.match('/foo/bar', is_endpoint=True) == {'foo': 'foo'}
+    assert pattern.render({'foo': 'foo'}, is_endpoint=True) == '/foo/bar'
+    assert Pattern('//').match('/', is_endpoint=True) == {}
+    assert Pattern('0').render({}, is_endpoint=True) == '/0'
+
+
+def test_optional_extension_with_constraint():
+    pattern = Pattern('/', defaults={'ext': 'txt'}, constraints={'ext': ['txt']})
+    assert pattern.match('/', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/.txt', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/.json', is_endpoint=True) is None
+
+    pattern = Pattern('/test', constraints={'ext': ['txt']})
+    assert pattern.match('/test.txt', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/test/.txt', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/test', is_endpoint=True) is None
+
+    pattern = Pattern('/test', defaults={'ext': 'txt'}, constraints={'ext': ['txt']})
+    assert pattern.match('/test', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/test/', is_endpoint=True) == {'ext': 'txt'}
+    assert pattern.match('/test.json', is_endpoint=True) is None
+
+
+def test_unicode():
+    pattern = Pattern('/<one>♥<two>')
+    result = pattern.match('/i♥mojolicious', is_endpoint=False)
+    assert result == {'one': 'i', 'two': 'mojolicious'}
+    assert pattern.render(result, is_endpoint=True) == '/i♥mojolicious'
+
+
+def test_placeholder_types():
+    pattern = Pattern('/foo/<bar:num>/baz', types={'num': r'\d+'})
+    assert pattern.match('/foo/23/baz', is_endpoint=True) == {'bar': '23'}
+    assert pattern.render({'bar': 23}, is_endpoint=True) == '/foo/23/baz'
+    assert pattern.match('/foo/bar/baz', is_endpoint=True) is None
+
+    pattern = Pattern('/foo/<bar:color>/baz', types={'color': ['blue', 'red']})
+    assert pattern.match('/foo/blue/baz', is_endpoint=False) == {'bar': 'blue'}
+    assert pattern.match('/foo/green/baz', is_endpoint=False) is None
+
+    pattern = Pattern('/foo/<bar:unknown>')
+    assert pattern.match('/foo/23', is_endpoint=True) is None
+    assert pattern.match('/foo', is_endpoint=True) is None

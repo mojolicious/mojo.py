@@ -1,0 +1,158 @@
+"""WebSockets, Server-Sent Events, and streaming responses."""
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from mojolicious import (
+    App,
+    UserAgent,
+    UserAgentError,
+    WebSocketClosed,
+)
+from mojolicious.sse import SSEEvent, build_event, parse_event
+
+HOME = Path(__file__).parent / 'support' / 'full_app'
+
+
+@pytest.fixture(scope='module')
+def t():
+    app = App()
+    app.models.events = []
+
+    @app.get('/stream-error')
+    async def stream_error(ctx):
+        async def chunks():
+            yield b'Hello'
+            raise ValueError('Stream broke')
+
+        await ctx.res.send(chunks())
+
+    @app.get('/sse-forever')
+    async def sse_forever(ctx):
+        ctx.on('finish', lambda: app.models.events.append('sse finished'))
+        await ctx.write_sse()
+        for number in range(100):
+            await ctx.write_sse(str(number))
+            await asyncio.sleep(0.01)
+
+    @app.websocket('/close/:code')
+    async def close(ctx):
+        ws = await ctx.accept()
+        await ws.send('bye')
+        await ws.close(int(ctx.stash['code']))
+
+    @app.websocket('/no-accept')
+    async def no_accept(ctx):
+        pass
+
+    @app.websocket('/session')
+    async def ws_session(ctx):
+        session = ctx.session
+        ws = await ctx.accept()
+        await ws.send(session.get('user', 'none'))
+
+    @app.get('/login')
+    async def login(ctx):
+        ctx.session['user'] = 'sri'
+        await ctx.render(text='ok')
+
+    with app.test_ua() as t:
+        yield t
+
+
+class TestWebSockets:
+    def test_close_codes(self, t):
+        t.websocket_ok('/close/1001').message_ok().message_is('bye').closed_ok(1001)
+        t.websocket_ok('/close/4500').message_ok().message_is('bye').closed_ok(4500)
+
+    def test_not_accepted(self, t):
+        with pytest.raises(UserAgentError, match='404'):
+            t.websocket_ok('/no-accept')
+
+    def test_session(self, t):
+        t.get_ok('/login').status_is(200)
+        t.websocket_ok('/session').message_ok().message_is('sri').close_ok()
+
+    def test_binary_and_close_codes(self):
+        app = App()
+
+        @app.websocket('/binary')
+        async def binary(ctx):
+            ws = await ctx.accept()
+            assert ctx.is_established
+            async for message in ws:
+                await ws.send(message[::-1])
+
+        @app.websocket('/close')
+        async def close(ctx):
+            ws = await ctx.accept()
+            await ws.close(4001, 'Custom')
+
+        with app.test_ua() as t:
+
+            async def binary_messages() -> tuple[bytes, int, str]:
+                async with UserAgent() as ua:
+                    async with ua.websocket(t.url.replace('http', 'ws') + '/binary') as ws:
+                        await ws.send(b'\x00\x01')
+                        message = await ws.receive()
+                    async with ua.websocket(t.url.replace('http', 'ws') + '/close') as ws:
+                        async for _ in ws:
+                            pass
+                return message, ws.close_code or 0, ws.close_reason
+
+            assert t.run(binary_messages()) == (b'\x01\x00', 4001, 'Custom')
+
+    def test_websocket_connection_errors(self):
+        async def connect(url: str) -> None:
+            async with UserAgent() as ua, ua.websocket(url):
+                pass
+
+        with pytest.raises(UserAgentError):
+            asyncio.run(connect('ws://127.0.0.1:1/'))
+
+    def test_websocket_send_after_close(self):
+        app = App()
+        errors: list[int] = []
+
+        @app.websocket('/')
+        async def ws(ctx):
+            ws = await ctx.accept()
+            await ws.close(4000)
+            try:
+                await ws.send('too late')
+            except WebSocketClosed as error:
+                errors.append(error.code)
+
+        with app.test_ua() as t:
+            t.websocket_ok('/').closed_ok(4000)
+        assert errors == [4000]
+
+
+class TestStreaming:
+    def test_stream_error_is_logged(self, t, caplog):
+        with pytest.raises(UserAgentError):
+            t.get_ok('/stream-error')
+        assert 'Exception while streaming response' in caplog.text
+
+    def test_sse_disconnect(self, t):
+        t.get_sse_ok('/sse-forever').sse_ok().sse_text_is('0').sse_finish_ok()
+
+        async def wait():
+            for _ in range(200):
+                if 'sse finished' in t.app.models.events:
+                    return True
+                await asyncio.sleep(0.01)
+            return False
+
+        assert t.run(wait())
+
+    def test_sse_encoding(self):
+        data = build_event(SSEEvent(text='a\nb', type='greeting', id='1'))
+        assert data == b'event: greeting\r\ndata: a\r\ndata: b\r\nid: 1\r\n\r\n'
+        event, rest = parse_event(data + b'data: partial')
+        assert event == SSEEvent(text='a\nb', type='greeting', id='1')
+        assert rest == b'data: partial'
+        assert parse_event(b': comment\n\ndata: x\n\n') == (SSEEvent(text='x'), b'')
+        assert build_event(SSEEvent(comment='keep alive')) == b': keep alive\r\n\r\n'

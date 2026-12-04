@@ -1,0 +1,129 @@
+"""Plugins: configuration, mount, and proxy helpers."""
+
+from pathlib import Path
+
+import pytest
+
+from mojolicious import (
+    App,
+)
+from mojolicious.plugins import env_config, json_config, mount, toml_config, yaml_config
+
+HOME = Path(__file__).parent / 'support' / 'full_app'
+
+
+class TestConfig:
+    def test_toml_with_mode(self, tmp_path: Path):
+        (tmp_path / 'config.toml').write_text('name = "test"\nsecrets = ["a"]\n[db]\nhost = "localhost"\n')
+        (tmp_path / 'config.testing.toml').write_text('name = "testing"\n')
+        app = App(home=tmp_path, mode='testing')
+        assert app.plugin(toml_config) is app.config
+        assert app.config == {'name': 'testing', 'secrets': ['a'], 'db': {'host': 'localhost'}}
+
+    def test_json_and_yaml(self, tmp_path: Path):
+        (tmp_path / 'config.json').write_text('{"json": true}')
+        (tmp_path / 'my.yml').write_text('yaml: true\n')
+        app = App(home=tmp_path)
+        app.plugin(json_config)
+        app.plugin(yaml_config, file='my.yml')
+        assert app.config == {'json': True, 'yaml': True}
+
+    def test_missing_file(self, tmp_path: Path):
+        with pytest.raises(FileNotFoundError):
+            App(home=tmp_path).plugin(toml_config)
+
+    def test_env_config(self, monkeypatch):
+        monkeypatch.setenv('MYAPP_SECRETS', '["a", "b"]')
+        monkeypatch.setenv('MYAPP_NAME', 'mojo.py')
+        monkeypatch.setenv('MYAPP_DB__HOST', 'localhost')
+        monkeypatch.setenv('MYAPP_DB__PORT', '5432')
+        monkeypatch.setenv('MYAPP_', 'ignored')
+        monkeypatch.setenv('OTHER_NAME', 'ignored')
+
+        app = App(config={'db': {'user': 'sri'}, 'name': 'old'})
+        assert app.plugin(env_config, prefix='MYAPP_') == {
+            'db': {'user': 'sri', 'host': 'localhost', 'port': 5432},
+            'name': 'mojo.py',
+            'secrets': ['a', 'b'],
+        }
+
+
+class TestMount:
+    @pytest.fixture
+    def t(self):
+        blog = App()
+
+        @blog.get('/')
+        async def blog_index(ctx):
+            await ctx.render(text=f'Blog at {ctx.url_for("blog_post", id=1)}')
+
+        @blog.get('/post/:id').name('blog_post')
+        async def blog_post(ctx):
+            await ctx.render(text=f'Post {ctx.stash["id"]}')
+
+        async def raw_asgi(scope, receive, send):
+            body = f'{scope["root_path"]} {scope["path"]}'.encode()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': [(b'content-type', b'text/plain')]})
+            await send({'type': 'http.response.body', 'body': body})
+
+        app = App()
+        app.plugin(mount, app=blog, path='/blog')
+        app.plugin(mount, app=raw_asgi, path='/raw')
+        app.plugin(mount, app=raw_asgi, host=r'^api\.')
+
+        @app.get('/')
+        async def index(ctx):
+            await ctx.render(text='Main')
+
+        with app.test_ua() as t:
+            yield t
+
+    def test_mojo_app(self, t):
+        t.get_ok('/').body_is('Main')
+        t.get_ok('/blog').body_is('Blog at /blog/post/1')
+        t.get_ok('/blog/post/23').body_is('Post 23')
+        t.get_ok('/blogs').status_is(404)
+
+    def test_asgi_app(self, t):
+        t.get_ok('/raw/foo/bar').body_is('/raw /foo/bar')
+        t.get_ok('/anything', headers={'Host': 'api.example.com'}).body_is(' /anything')
+
+    def test_websockets_and_urls(self):
+        chat = App()
+
+        @chat.websocket('/ws').name('chat_ws')
+        async def chat_ws(ctx):
+            ws = await ctx.accept()
+            await ws.send(ctx.url_for('chat_ws'))
+
+        @chat.post('/upload')
+        async def upload(ctx):
+            await ctx.render(text=str(len(await ctx.req.buffer())))
+
+        app = App()
+        app.max_request_size = 10
+        app.plugin(mount, app=chat, path='/chat')
+        with app.test_ua() as t:
+            t.websocket_ok('/chat/ws').message_ok().message_like(r'^ws://127\.0\.0\.1:\d+/chat/ws$').close_ok()
+            t.post_ok('/chat/upload', body=b'x' * 10).body_is('10')
+            t.post_ok('/chat/upload', body=b'x' * 11).status_is(413)
+
+
+class TestProxy:
+    def test_proxy_get(self):
+        backend = App()
+
+        @backend.get('/data')
+        async def data(ctx):
+            await ctx.res.set('X-Backend', 'yes').status(201).type('text/plain').send('Proxied ' * 200)
+
+        frontend = App()
+
+        with backend.test_ua() as backend_t:
+
+            @frontend.get('/proxy')
+            async def proxy(ctx):
+                await ctx.proxy_get(backend_t.url + '/data', headers={'Accept-Encoding': 'gzip'})
+
+            with frontend.test_ua() as t:
+                t.get_ok('/proxy').status_is(201).header_is('X-Backend', 'yes').body_is('Proxied ' * 200)

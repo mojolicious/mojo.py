@@ -1,0 +1,221 @@
+"""HTTP messages: headers, parameters, cookies, MIME types, bodies, requests, and limits."""
+
+import asyncio
+import base64
+import gzip
+from pathlib import Path
+
+import pytest
+
+from mojolicious import (
+    App,
+    Headers,
+    Params,
+)
+from mojolicious.body import Body, Upload, empty_stream
+from mojolicious.cookie import parse_cookie, stringify_cookie
+from mojolicious.mime import Mime
+from mojolicious.request import ServerRequest
+
+HOME = Path(__file__).parent / 'support' / 'full_app'
+
+
+@pytest.fixture(scope='module')
+def t():
+    app = App()
+    app.max_request_size = 1024
+
+    @app.post('/echo')
+    async def echo(ctx):
+        await ctx.render(data=await ctx.req.buffer(), format='txt')
+
+    @app.post('/form')
+    async def form(ctx):
+        await ctx.render(json=(await ctx.req.form()).to_dict())
+
+    @app.post('/limit')
+    async def limit(ctx):
+        ctx.req.max_message_size = 4
+        await ctx.render(text=await ctx.req.text())
+
+    @app.post('/twice')
+    async def twice(ctx):
+        await ctx.req.text()
+        chunks = [chunk async for chunk in ctx.req]
+        await ctx.render(text=str(len(chunks)))
+
+    @app.any('/method')
+    async def method(ctx):
+        await ctx.render(text=ctx.req.method)
+
+    @app.get('/☃')
+    async def snowman(ctx):
+        await ctx.render(text=f'Snowman {ctx.url_for("snowman")}')
+
+    with app.test_ua() as t:
+        yield t
+
+
+class TestHeaders:
+    def test_basics(self):
+        headers = Headers([('Content-Type', 'text/plain'), ('X-Test', 'a'), ('x-test', 'b')])
+        assert headers.get('content-type') == 'text/plain'
+        assert headers.get('X-TEST') == 'a, b'
+        assert headers.get_all('x-test') == ['a', 'b']
+        headers.append('Set-Cookie', 'a=b').append('Set-Cookie', 'c=d').append('X-Test', 'c')
+        assert headers.get_all('Set-Cookie') == ['a=b', 'c=d']
+        assert headers.get_all('X-Test') == ['a, b, c']
+        assert 'set-cookie' in headers
+        assert str(Headers([('A', '1')])) == 'A: 1\r\n\r\n'
+        assert Headers([('Connection', 'close'), ('Host', 'x')]).dehop().to_dict() == {'Host': 'x'}
+
+    def test_links(self):
+        headers = Headers().set_links({'next': '/2', 'prev': '/0'})
+        assert headers.get('Link') == '</2>; rel="next", </0>; rel="prev"'
+        assert headers.get_links() == {'next': {'rel': 'next', 'link': '/2'}, 'prev': {'rel': 'prev', 'link': '/0'}}
+
+
+class TestParams:
+    def test_basics(self):
+        params = Params('a=1&b=2&a=3&c=')
+        assert params.get('a') == '1'
+        assert params.get_all('a') == ['1', '3']
+        assert params.to_dict() == {'a': '3', 'b': '2', 'c': ''}
+        assert params.names() == ['a', 'b', 'c']
+        assert str(params.remove_empty()) == 'a=1&b=2&a=3'
+        assert str(Params({'x': 'y z'}).append('x', '&')) == 'x=y+z&x=%26'
+        assert Params().is_empty
+
+    def test_dunder_methods(self):
+        params = Params('a=1&b=2')
+        assert params
+        assert 'a' in params
+        assert repr(params) == "Params([('a', '1'), ('b', '2')])"
+        assert str(params.set('a', '3')) == 'b=2&a=3'
+        assert not Params()
+
+
+class TestCookies:
+    def test_roundtrip(self):
+        assert parse_cookie('a=b; c="d e"; f=%20; a=x') == {'a': 'b', 'c': 'd e', 'f': ' '}
+        cookie = stringify_cookie('a', 'b c', path='/', http_only=True, same_site='lax', max_age=60)
+        assert cookie == 'a=b%20c; HttpOnly; Max-Age=60; Path=/; SameSite=Lax'
+
+    def test_cookie_options(self):
+        app = App()
+        ctx = app.new_mock_context()
+        ctx.res.set_cookie('a', 'b', domain='example.com', partitioned=True, secure=True)
+        assert ctx.res.headers.get('Set-Cookie') == 'a=b; Domain=example.com; Partitioned; Secure'
+
+
+class TestMime:
+    def test_detect(self):
+        mime = Mime()
+        assert mime.detect('application/json, text/html;q=0.9') == ['json', 'html']
+        assert mime.detect('text/html;q=0.1, application/json') == ['json', 'html']
+        assert mime.ext_type('json') == 'application/json; charset=utf-8'
+        assert mime.ext_type('png') == 'image/png'
+        assert mime.ext_type('unknown-ext') is None
+
+
+class TestBody:
+    def body(self, chunks: list[bytes], headers: list[tuple[str, str]]) -> Body:
+        async def stream():
+            for chunk in chunks:
+                yield chunk
+
+        return Body(Headers(headers), stream())
+
+    def test_limits_and_gzip(self):
+        import gzip
+
+        body = self.body([gzip.compress(b'Hello World!')], [('Content-Encoding', 'gzip')])
+        assert asyncio.run(body.text()) == 'Hello World!'
+
+        body = self.body([b'x' * 10], [])
+        body.max_message_size = 5
+        with pytest.raises(Exception, match='Maximum message size exceeded'):
+            asyncio.run(body.buffer())
+
+        body = self.body([gzip.compress(b'x' * 1000)], [('Content-Encoding', 'gzip')])
+        body.max_message_size = 100
+        with pytest.raises(Exception, match='Maximum message size exceeded'):
+            asyncio.run(body.buffer())
+
+    def test_parsers(self):
+        assert asyncio.run(self.body([b'{"a":', b'1}'], []).json()) == {'a': 1}
+        assert asyncio.run(self.body([b'a: 1\n'], []).yaml()) == {'a': 1}
+        form = self.body([b'a=1&b=%20'], [('Content-Type', 'application/x-www-form-urlencoded')])
+        assert asyncio.run(form.form()).to_dict() == {'a': '1', 'b': ' '}
+        assert asyncio.run(self.body([b'<p>Hi</p>'], []).html()).at('p').text() == 'Hi'
+
+    def test_upload(self, tmp_path: Path):
+        upload = Upload('file', 'test.txt', 'text/plain')
+        upload._write(b'Hello')
+        assert repr(upload) == "Upload(name='file', filename='test.txt', size=5)"
+        asyncio.run(upload.save(tmp_path / 'test.txt'))
+        assert (tmp_path / 'test.txt').read_bytes() == b'Hello'
+        assert asyncio.run(upload.read()) == b'Hello'
+
+    def test_body(self):
+        async def stream():
+            yield b'<p>Hi</p>'
+
+        body = Body(Headers(), stream())
+        assert body.set('Content-Type', 'text/xml').get('content-type') == 'text/xml'
+        assert asyncio.run(body.xml()).at('p').text() == 'Hi'
+        assert asyncio.run(body.upload('missing')) is None
+
+        async def twice():
+            consumed = Body(Headers(), stream())
+            [chunk async for chunk in consumed._read_stream()]
+            await consumed.buffer()
+
+        with pytest.raises(RuntimeError, match='already been consumed'):
+            asyncio.run(twice())
+
+    def test_multipart_upload_lookup(self):
+        content = b'--b\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\nData\r\n--b--\r\n'
+
+        async def stream():
+            yield content
+
+        body = Body(Headers([('Content-Type', 'multipart/form-data; boundary=b')]), stream())
+        upload = asyncio.run(body.upload('f'))
+        assert upload is not None
+        assert upload.content_type == 'application/octet-stream'
+
+
+class TestRequests:
+    def test_request(self):
+        auth = base64.b64encode(b'sri:secret').decode()
+        req = ServerRequest(
+            method='GET', path='/', query_string='a=1', headers=Headers([('Authorization', f'Basic {auth}')])
+        )
+        assert req.url == '/?a=1'
+        assert req.userinfo == 'sri:secret'
+        assert ServerRequest(method='GET', path='/', headers=Headers([('Authorization', 'Basic %%%')])).userinfo is None
+        assert ServerRequest(method='GET', path='/').userinfo is None
+        assert asyncio.run(ServerRequest(method='GET', path='/').text()) == ''
+        assert asyncio.run(Body(Headers(), empty_stream()).buffer()) == b''
+
+    def test_methods(self, t):
+        t.get_ok('/method?_method=PUT').body_is('GET')
+        t.query_ok('/method').body_is('QUERY')
+
+    def test_iri(self, t):
+        t.get_ok('/☃').status_is(200).body_is('Snowman /☃')
+
+
+class TestLimits:
+    def test_body_limits(self, t):
+        t.post_ok('/echo', body=b'x' * 1024).status_is(200)
+        t.post_ok('/echo', body=b'x' * 1025).status_is(413).body_like('Maximum message size exceeded')
+        t.post_ok('/form', form={'a': 'x' * 2000}).status_is(413)
+        t.post_ok('/form', files={'a': ('a.txt', b'x' * 2000)}).status_is(413)
+        t.post_ok('/echo', body=gzip.compress(b'x' * 2000), headers={'Content-Encoding': 'gzip'}).status_is(413)
+        t.post_ok('/limit', body=b'1234').status_is(200).body_is('1234')
+        t.post_ok('/limit', body=b'12345').status_is(413)
+
+    def test_body_consumed_twice(self, t):
+        t.post_ok('/twice', body=b'Hello').status_is(200).body_is('1')

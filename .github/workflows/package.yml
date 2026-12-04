@@ -1,0 +1,30 @@
+name: package
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  package:
+    name: Packaged on Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.15']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build
+        run: uv build
+      - name: Check metadata
+        run: uvx twine check --strict dist/*
+      - name: Smoke test the wheel in a clean environment
+        run: |
+          uv venv ../smoke
+          uv pip install --python ../smoke dist/*.whl pytest
+          mkdir ../myapp
+          cd ../myapp
+          ../smoke/bin/mojolicious create-full-app
+          ../smoke/bin/python -m pytest
+          ../smoke/bin/python app.py get / h2

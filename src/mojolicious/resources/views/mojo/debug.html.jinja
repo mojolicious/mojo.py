@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<!-- Request ID: {{ ctx.req.request_id }} -->
+<html>
+  <head>
+    <title>Debug</title>
+    {{ tags.favicon() }}
+    {{ tags.script('mojo/bootstrap/bootstrap.bundle.min.js') }}
+    {{ tags.script('mojo/highlight.js/highlight.pack.js') }}
+    {{ tags.style('mojo/bootstrap/bootstrap.min.css') }}
+    {{ tags.style('mojo/highlight.js/highlight-mojo-dark.css') }}
+    {{ tags.style('mojo/mojo.css') }}
+    <script>
+      hljs.initHighlightingOnLoad();
+      window.onload = function() {
+        const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+        tooltipTriggerList.map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl));
+      };
+    </script>
+  </head>
+  <body class="d-flex flex-column h-100">
+    <header>
+      <nav class="navbar navbar-expand-lg navbar-dark mojobar">
+        <div class="container-fluid">
+          <span id="mojobar-brand" class="navbar-brand">
+            <picture>
+              <img src="{{ url_for_file('mojo/logo-white.png') }}"
+                srcset="{{ url_for_file('mojo/logo-white-2x.png') }} 2x">
+            </picture>
+          </span>
+        </div>
+      </nav>
+    </header>
+    <div class="container flex-grow-1">
+      <div class="row flex-wrap">
+        <main class="col-sm-12 col-md-8 col-lg-10 py-md-3 pl-md-5">
+          <div class="row mojo-divider">
+            {% if exception is not none %}
+              <div class="alert alert-danger mojo-wide" role="alert">
+                <h2>Server Error</h2>
+                This application is in <b>development</b> mode and will show internal information to help you with
+                debugging.
+              </div>
+              <div id="showcase" class="mojo-box mojo-code mojo-no-bottom-border mojo-no-top-border mojo-border-radius-top">
+                <pre id="error" class="mojo-error">{{ exception_info.message }}</pre>
+                {% if exception_info.context %}
+                  <div>
+                    <table class="mojo-wide">
+                      {% for number, code in exception_info.context %}
+                        {% set extra = ' mojo-important' if number == exception_info.line else '' %}
+                        <tr>
+                          <td class="text-right{{ extra }}">{{ number }}</td>
+                          <td class="mojo-context mojo-wide{{ extra }}"><pre><code>{{ code }}</code></pre></td>
+                        </tr>
+                      {% endfor %}
+                    </table>
+                  </div>
+                {% endif %}
+              </div>
+              <div id="trace" class="mojo-box mojo-no-padding more mojo-no-top-border mojo-border-radius-bottom">
+                <div id="frames" class="more">
+                  <table class="mojo-striped-grey mojo-wide">
+                    {% for frame in exception_info.frames %}
+                      <tr><td class="mojo-value"><pre>{{ frame }}</pre></td></tr>
+                    {% endfor %}
+                  </table>
+                </div>
+              </div>
+            {% else %}
+              <div class="alert alert-warning mojo-wide" role="alert">
+                <h2>Page Not Found</h2>
+                This application is in <b>development</b> mode and will show internal information to help you with
+                debugging.
+              </div>
+              <div id="routes" class="mojo-box mojo-no-padding mojo-border-radius-both">
+                <div class="mojo-padded-content">
+                  <p>
+                    None of these routes could generate a response for your <code>{{ ctx.req.method }}</code> request
+                    for <code>{{ ctx.req.path }}</code>, maybe you need to add a new one?
+                  </p>
+                </div>
+                <table class="mojo-striped-light mojo-wide">
+                  <thead>
+                    <tr>
+                      <th>Pattern</th>
+                      <th>Methods</th>
+                      <th>Name</th>
+                    </tr>
+                  </thead>
+                  {% for row in routes %}
+                    <tr data-bs-toggle="tooltip" data-bs-placement="left" data-bs-html="true"
+                      title="<b>Regex:</b> <code>{{ row.regex }}</code>">
+                      <td class="mojo-value"><pre>{{ row.pattern }}</pre></td>
+                      <td class="mojo-value"><pre>{{ row.methods }}</pre></td>
+                      <td class="mojo-value">
+                        {% if row.custom_name %}
+                          <span class="badge bg-success">{{ row.name }}</span>
+                        {% elif row.name %}
+                          <span class="badge bg-secondary">{{ row.name }}</span>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </table>
+              </div>
+            {% endif %}
+          </div>
+          <div class="row mojo-divider">
+            <div id="request" class="mojo-box mojo-no-padding mojo-border-radius-both">
+              {% macro key_value(key, value) %}
+                <tr>
+                  <td class="mojo-key text-right">{{ key }}:</td>
+                  <td class="mojo-value"><pre>{{ value }}</pre></td>
+                </tr>
+              {% endmacro %}
+              <table class="mojo-striped mojo-fixed-table mojo-wide">
+                {{ key_value('Request ID', ctx.req.request_id) }}
+                {{ key_value('Method', ctx.req.method) }}
+                {{ key_value('Path', ctx.req.path) }}
+                {{ key_value('Base URL', ctx.req.base_url) }}
+                {{ key_value('Parameters', ctx.inspect(ctx.req.query.to_dict())) }}
+                {{ key_value('Stash', ctx.inspect(stash)) }}
+                {% for name, value in ctx.req.headers %}
+                  {{ key_value(name, value) }}
+                {% endfor %}
+              </table>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+    <footer>
+      <div class="container-fluid p-3 mojo-footer">
+        <div class="row">
+          <div class="col-sm align-self-center text-center mojo-free">
+            <b>Free</b> and <b>Open Source</b>.
+          </div>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

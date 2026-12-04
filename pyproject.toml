@@ -1,0 +1,100 @@
+[project]
+name = "mojolicious"
+dynamic = ["version"]
+description = "Real-time web framework"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sebastian Riedel", email = "kraih@mojolicious.org" }]
+requires-python = ">=3.12"
+keywords = ["mojolicious", "mojo", "real-time", "web", "framework", "websocket", "asgi"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Web Environment",
+  "Framework :: AsyncIO",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+  "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+  "Typing :: Typed",
+]
+dependencies = [
+  "httpx2[ws]>=2.14",
+  "jinja2>=3.1",
+  "jsonschema>=4.20",
+  "markupsafe>=2.1",
+  "python-multipart>=0.0.20",
+  "pyyaml>=6.0",
+  "uvicorn[standard]>=0.35",
+]
+
+[project.optional-dependencies]
+encrypted = ["cryptography>=42"]
+
+[project.urls]
+Homepage = "https://mojolicious.github.io/mojo.py/"
+Documentation = "https://mojolicious.github.io/mojo.py/"
+Repository = "https://github.com/mojolicious/mojo.py"
+Issues = "https://github.com/mojolicious/mojo.py/issues"
+Changelog = "https://github.com/mojolicious/mojo.py/blob/main/CHANGELOG.md"
+
+[project.scripts]
+mojolicious = "mojolicious.__main__:main"
+
+[project.entry-points.pytest11]
+mojolicious = "mojolicious.pytest_plugin"
+
+[dependency-groups]
+dev = ["coverage>=7.6", "cryptography>=42", "pyright>=1.1.400", "pytest>=8", "ruff>=0.8"]
+docs = ["furo>=2024.8", "myst-parser>=4.0", "sphinx>=8.0", "sphinx-copybutton>=0.5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/mojolicious/version.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs", "examples", "CHANGELOG.md", "README.md", "LICENSE"]
+exclude = ["docs/_build"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pyright]
+include = ["src"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+
+[tool.coverage.run]
+source = ["mojolicious"]
+branch = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "if __name__ == .__main__.:"]
+fail_under = 95
+show_missing = true
+skip_covered = true

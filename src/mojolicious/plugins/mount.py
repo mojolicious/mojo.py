@@ -1,0 +1,65 @@
+"""Mount ASGI applications."""
+
+import re
+from collections.abc import Awaitable, Callable, MutableMapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mojolicious.app import App
+
+type ASGIApp = Callable[[MutableMapping[str, Any], Any, Any], Awaitable[None]]
+
+
+@dataclass(slots=True)
+class Mount:
+    """ASGI application mounted under a path prefix and optionally a host."""
+
+    prefix: str
+    app: ASGIApp
+    host: re.Pattern[str] | None = None
+
+    def matches(self, scope: MutableMapping[str, Any]) -> bool:
+        """Check if a connection should be handled by the mounted application."""
+        path: str = scope['path']
+        if self.prefix and path != self.prefix and not path.startswith(self.prefix + '/'):
+            return False
+        if self.host is None:
+            return True
+        host = next((value for name, value in scope['headers'] if name == b'host'), b'').decode('latin-1')
+        return self.host.search(host) is not None
+
+    def scope(self, scope: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
+        """Scope for the mounted application, the prefix is moved from the path to the root path."""
+        path = scope['path'][len(self.prefix) :] or '/'
+        return {**scope, 'path': path, 'root_path': scope.get('root_path', '') + self.prefix}
+
+
+def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None = None) -> Mount:
+    """Mount any ASGI application under a path prefix, including other mojo.py applications.
+
+    Mounted mojo.py applications share secrets with the parent and are started and stopped together with it.
+
+    >>> app.plugin(mount, app=blog, path='/blog')
+    >>> app.plugin(mount, app=fastapi_app, path='/api', host=r'^api\\.example\\.com$')
+    """
+    from mojolicious.app import App
+
+    entry = Mount(path.rstrip('/'), app, re.compile(host) if host is not None else None)
+    parent.mounts.append(entry)
+
+    if isinstance(app, App):
+        app.secrets = parent.secrets
+        app.max_request_size = parent.max_request_size
+
+        async def start(_: 'App') -> None:
+            app.warmup()
+            await app.hooks.server_start(app)
+
+        async def stop(_: 'App') -> None:
+            await app.hooks.server_stop(app)
+
+        parent.hooks.add_hook('app:start', start)
+        parent.hooks.add_hook('app:stop', stop)
+
+    return entry

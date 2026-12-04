@@ -1,0 +1,435 @@
+"""Request context."""
+
+import asyncio
+from collections.abc import AsyncIterator, Callable, Mapping
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, urlencode
+
+from markupsafe import Markup
+
+from mojolicious.events import EventEmitter
+from mojolicious.logger import RequestLogger
+from mojolicious.params import Params
+from mojolicious.renderer import UNSET, RenderOptions
+from mojolicious.sse import SSEEvent, build_event
+from mojolicious.util import HTTPError, content_disposition, maybe_await
+
+if TYPE_CHECKING:
+    from mojolicious.app import App
+    from mojolicious.request import ServerRequest
+    from mojolicious.response import ServerResponse
+    from mojolicious.router import Plan
+    from mojolicious.user_agent import UserAgent
+    from mojolicious.validator import Validation, ValidatorResult, Value
+    from mojolicious.websocket import WebSocket
+
+type ResponseHandler = Callable[['Context'], Any] | Mapping[str, Any]
+
+
+class Content(dict[str, Markup]):
+    """Partial content for layouts, missing sections are empty."""
+
+    def __missing__(self, key: str) -> Markup:
+        return Markup('')
+
+    def __setitem__(self, key: str, value: str) -> None:
+        super().__setitem__(key, Markup(value))
+
+
+class Context(EventEmitter):
+    """Context for a single request, passed to every action, hook, and helper.
+
+    Helpers registered with `app.helper()` become methods of the context.
+
+    >>> async def action(ctx):
+    ...     name = (await ctx.params()).get('name', 'World')
+    ...     await ctx.render(text=f'Hello {name}!')
+    """
+
+    def __init__(self, app: 'App', req: 'ServerRequest', res: 'ServerResponse') -> None:
+        super().__init__()
+        self.app = app
+        self.content = Content()
+        self.exception_format = app.exception_format
+        self.log = RequestLogger(app.log, req.request_id)
+        self.plan: Plan | None = None
+        self.req = req
+        self.res = res
+        self.stash: dict[str, Any] = dict(app.defaults)
+
+        if req.max_message_size is None:
+            req.max_message_size = app.max_request_size
+        res.bind_context(self)
+
+        self._helpers: dict[str, Any] = {}
+        self._flash: Flash | None = None
+        self._params: Params | None = None
+        self._session: dict[str, Any] | None = None
+        self._sse: asyncio.Queue[bytes | None] | None = None
+        self._validation: Validation | None = None
+        self._ws: WebSocket | None = None
+
+    if TYPE_CHECKING:
+        # Helpers are added at runtime, so type checkers need to know that any attribute may exist
+        def __getattr__(self, name: str) -> Any: ...
+
+    async def accept(self, *, json: bool = False, protocol: str | None = None) -> 'WebSocket':
+        """Accept a WebSocket handshake, the returned connection can be used as an async iterator over messages.
+
+        With `json` all messages are encoded and decoded automatically, and `protocol` selects one of the subprotocols
+        the client requested. Handshakes that have not been accepted when the action returns are denied.
+
+        >>> @app.websocket('/echo')
+        ... async def echo(ctx):
+        ...     ws = await ctx.accept()
+        ...     async for message in ws:
+        ...         await ws.send(f'echo: {message}')
+        """
+        if self._ws is None:
+            if (upgrade := self.res.upgrade) is None:
+                raise RuntimeError('Request is not a WebSocket handshake')
+            self._ws = await upgrade(json, protocol)
+        return self._ws
+
+    def accepts(self, allowed: list[str] | None = None) -> list[str] | None:
+        """Select the best possible representations for the resource, based on the `Accept` header and extension."""
+        formats = self.app.mime.detect(self.req.get('Accept') or '')
+        if isinstance(ext := self.stash.get('ext'), str):
+            formats.insert(0, ext)
+        if allowed is not None:
+            formats = [fmt for fmt in formats if fmt in allowed]
+        return formats or None
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """Application config."""
+        return self.app.config
+
+    async def content_for(
+        self, name: str, content: str | Callable[[], Any] | None = None, caller: Callable[[], Any] | None = None
+    ) -> str:
+        """Append partial content, can be used in templates with a `call` block.
+
+        >>> {% call content_for('head') %}<link rel="stylesheet" href="/app.css">{% endcall %}
+        """
+        if (source := caller if caller is not None else content) is not None:
+            value = await maybe_await(source()) if callable(source) else source
+            self.content[name] = self.content[name] + Markup(value)
+        return ''
+
+    def finish_sse(self) -> None:
+        """Finish the Server-Sent Events response."""
+        if self._sse is not None:
+            self._sse.put_nowait(None)
+
+    @property
+    def flash(self) -> 'Flash':
+        """Data storage persistent only for the next request, stored in the session.
+
+        >>> ctx.flash['message'] = 'User created successfully!'
+        >>> message = ctx.flash.get('message')
+        """
+        if self._flash is None:
+            self._flash = Flash(self.session)
+        return self._flash
+
+    @property
+    def home(self) -> Path:
+        """Application home directory."""
+        return self.app.home
+
+    @property
+    def is_established(self) -> bool:
+        """Check if a WebSocket connection has been established."""
+        return self._ws is not None
+
+    @property
+    def is_session_active(self) -> bool:
+        """Check if the session has been loaded."""
+        return self._session is not None
+
+    @property
+    def is_websocket(self) -> bool:
+        """Check if the request is a WebSocket handshake."""
+        return self.req.is_websocket
+
+    @property
+    def models(self) -> SimpleNamespace:
+        """Application models."""
+        return self.app.models
+
+    async def params(self, *, not_empty: bool = False) -> Params:
+        """Query and form parameters combined."""
+        if self._params is None:
+            params = Params(self.req.query)
+            for name, value in await self.req.form():
+                params.append(name, value)
+            self._params = params
+        return self._params.remove_empty() if not_empty else self._params
+
+    async def redirect_to(
+        self,
+        target: str,
+        /,
+        *,
+        status: int = 302,
+        fragment: str | None = None,
+        query: Mapping[str, Any] | Params | None = None,
+        **values: Any,
+    ) -> None:
+        """Send a redirect response."""
+        location = self.url_for(target, absolute=True, fragment=fragment, query=query, **values)
+        await self.res.status(status).set('Location', location).send()
+
+    async def render(
+        self,
+        *,
+        text: str | None = None,
+        json: Any = UNSET,
+        yaml: Any = UNSET,
+        data: bytes | None = None,
+        inline: str | None = None,
+        inline_layout: str | None = None,
+        view: str | None = None,
+        layout: str | None = None,
+        format: str | None = None,
+        variant: str | None = None,
+        engine: str | None = None,
+        status: int | None = None,
+        pretty: bool = False,
+        maybe: bool = False,
+        **stash: Any,
+    ) -> bool:
+        """Render dynamic content and send it as response, additional keyword arguments are added to the stash.
+
+        >>> await ctx.render(text='Hello World!')
+        >>> await ctx.render(json={'hello': 'world'}, status=201)
+        >>> await ctx.render(view='users/list', users=users)
+        """
+        options = RenderOptions(
+            text=text, json=json, yaml=yaml, data=data, inline=inline, inline_layout=inline_layout, view=view,
+            layout=layout, format=format, variant=variant, engine=engine, status=status, pretty=pretty,
+        )  # fmt: skip
+        self.stash.update(stash)
+        app = self.app
+        await app.hooks.run_hook('render:before', self, options)
+
+        if (result := await app.renderer.render(self, options)) is None:
+            if maybe:
+                return False
+            raise LookupError('Nothing could be rendered')
+        return await app.renderer.respond(self, result, options.status)
+
+    async def render_to_string(self, view: str | None = None, /, **options: Any) -> Markup | None:
+        """Render content to a string instead of sending a response, additional stash values are only visible
+        during rendering."""
+        values = {name: options.pop(name) for name in list(options) if name not in RenderOptions.__dataclass_fields__}
+        missing = object()
+        previous = {name: self.stash.get(name, missing) for name in values}
+        self.stash.update(values)
+        try:
+            result = await self.app.renderer.render(self, RenderOptions(view=view, **options))
+        finally:
+            for name, value in previous.items():
+                if value is missing:
+                    del self.stash[name]
+                else:
+                    self.stash[name] = value
+        return None if result is None else Markup(result.output.decode())
+
+    async def respond_to(self, **handlers: ResponseHandler) -> None:
+        """Automatically select the best possible representation for the resource.
+
+        >>> await ctx.respond_to(json={'json': {'hello': 'world'}}, html=show_html, any={'status': 406})
+        """
+        handler = next((handlers[fmt] for fmt in self.accepts() or [] if fmt in handlers), handlers.get('any'))
+        if callable(handler):
+            await maybe_await(handler(self))
+        elif handler is not None:
+            await self.render(**handler)
+        await self.res.status(204).send()
+
+    def schema(self, schema: Mapping[str, Any] | str) -> Callable[[Any], 'ValidatorResult']:
+        """Get a JSON schema validation function."""
+        return self.app.validator.schema(schema)
+
+    async def send_file(
+        self, path: str | Path, /, *, directory: str | Path | None = None, download: str | None = None
+    ) -> None:
+        """Send a file, with support for range requests and conditional GET.
+
+        With `directory` the path is relative to that directory and is not allowed to leave it, which makes it safe
+        to use with paths from user input, files that do not exist result in a `404`. With `download` the file is sent
+        as an attachment, so browsers save it with that name.
+
+        >>> await ctx.send_file(ctx.home / 'reports' / 'latest.pdf', download='report.pdf')
+        >>> await ctx.send_file(ctx.stash['name'], directory=ctx.home / 'uploads')
+        """
+        file = Path(path)
+        if directory is not None:
+            base = Path(directory).resolve()
+            file = (base / file).resolve()
+            if not file.is_relative_to(base) or not file.is_file():
+                raise HTTPError(404)
+        if download is not None:
+            self.res.set('Content-Disposition', content_disposition(download))
+        await self.app.static.serve_file(self, file)
+
+    @property
+    def session(self) -> dict[str, Any]:
+        """Persistent data storage for the next few requests, stored in a signed cookie.
+
+        >>> ctx.session['user'] = 'sri'
+        """
+        if self._session is None:
+            self._session = self.app.session.load(self) or {}
+        return self._session
+
+    @property
+    def ua(self) -> 'UserAgent':
+        """Application user agent."""
+        return self.app.ua
+
+    def url_for(
+        self,
+        target: str | None = None,
+        /,
+        *,
+        absolute: bool = False,
+        fragment: str | None = None,
+        query: Mapping[str, Any] | Params | None = None,
+        **values: Any,
+    ) -> str:
+        """Generate a URL for a route name, a path, or the current route, additional keyword arguments are values for
+        placeholders.
+
+        >>> ctx.url_for('show_user', id=23)
+        >>> ctx.url_for('/some/path', absolute=True, fragment='whatever')
+        >>> ctx.url_for('current', query={'foo': 'bar'})
+        """
+        if target is None or target == 'current':
+            if self.plan is None:
+                raise LookupError('No current route to generate URL for')
+            path, websocket = self.plan.render(values)
+            return self._url_for_path(path, websocket, absolute, fragment, query)
+        if target.startswith('/'):
+            return self._url_for_path(target, False, absolute, fragment, query)
+        if _is_absolute(target):
+            return target
+
+        if (route := self.app.router.lookup(target)) is None:
+            raise LookupError(f'No route "{target}" to generate URL for')
+        return self._url_for_path(route.render(values), route.has_websocket(), absolute, fragment, query)
+
+    def url_for_asset(self, path: str, *, absolute: bool = False) -> str:
+        """Generate a URL for a static asset with a checksum in its name."""
+        if _is_absolute(path):
+            return path
+        return self._url_for_path(self.app.static.asset_path(path), False, absolute, None, None)
+
+    def url_for_file(self, path: str, *, absolute: bool = False) -> str:
+        """Generate a URL for a static file."""
+        if _is_absolute(path):
+            return path
+        return self._url_for_path(self.app.static.file_path(path), False, absolute, None, None)
+
+    def url_with(
+        self,
+        target: str | None = None,
+        /,
+        *,
+        absolute: bool = False,
+        fragment: str | None = None,
+        query: Mapping[str, Any] | None = None,
+        **values: Any,
+    ) -> str:
+        """Generate a URL like `url_for` and preserve the current query parameters, use `None` to remove one."""
+        merged = {**self.req.query.to_dict(), **(query or {})}
+        merged = {name: value for name, value in merged.items() if value is not None}
+        return self.url_for(target, absolute=absolute, fragment=fragment, query=merged, **values)
+
+    async def validation(self) -> 'Validation':
+        """Validate form and query parameters.
+
+        >>> v = await ctx.validation()
+        >>> v.required('name', 'trim').size(1, 20)
+        """
+        if self._validation is None:
+            params = await self.params()
+            data: dict[str, list[Value]] = {name: list(params.get_all(name)) for name in params.names()}
+            async for upload in self.req.files():
+                data.setdefault(upload.name, []).append(upload)
+            csrf_token = self.session.get('csrf_token')
+            self._validation = self.app.validator.validation(data, csrf_token)
+        return self._validation
+
+    async def write_sse(
+        self, text: str | None = None, /, *, type: str = 'message', id: str | None = None, comment: str | None = None
+    ) -> None:
+        """Write a Server-Sent Event, calling this method without text or comment just sends the response headers.
+
+        >>> await ctx.write_sse('Hello World!')
+        >>> await ctx.write_sse('Hello again!', type='greeting', id='23')
+        >>> await ctx.write_sse(comment='Keep the connection alive')
+        """
+        if self._sse is None:
+            queue = self._sse = asyncio.Queue[bytes | None]()
+            self.on('finish', lambda: queue.put_nowait(None))
+            await self.res.type('text/event-stream').set('Cache-Control', 'no-cache').send(_drain(queue))
+        if text is not None or comment is not None:
+            self._sse.put_nowait(build_event(SSEEvent(text=text or '', type=type, id=id, comment=comment)))
+
+    @property
+    def ws(self) -> 'WebSocket | None':
+        """Established WebSocket connection."""
+        return self._ws
+
+    def _url_for_path(
+        self,
+        path: str,
+        websocket: bool,
+        absolute: bool,
+        fragment: str | None,
+        query: Mapping[str, Any] | Params | None,
+    ) -> str:
+        path = self.req.base_path + (path or '/')
+        if query:
+            path += '?' + (str(query) if isinstance(query, Params) else urlencode(query, doseq=True))
+        if fragment is not None:
+            path += '#' + quote(fragment)
+        if not absolute and not websocket:
+            return path
+        url = self.req.base_url + path
+        return 'ws' + url.removeprefix('http') if websocket else url
+
+
+class Flash:
+    """Flash values, reading returns values from the previous request and writing stores them for the next one."""
+
+    def __init__(self, session: dict[str, Any]) -> None:
+        self._session = session
+
+    def __contains__(self, name: str) -> bool:
+        return name in self._session.get('flash', {})
+
+    def __getitem__(self, name: str) -> Any:
+        return self._session.get('flash', {})[name]
+
+    def __setitem__(self, name: str, value: Any) -> None:
+        self._session.setdefault('next_flash', {})[name] = value
+
+    def get(self, name: str, default: Any = None) -> Any:
+        """Get a flash value from the previous request."""
+        return self._session.get('flash', {}).get(name, default)
+
+
+async def _drain(queue: asyncio.Queue[bytes | None]) -> AsyncIterator[bytes]:
+    while (chunk := await queue.get()) is not None:
+        yield chunk
+
+
+def _is_absolute(url: str) -> bool:
+    scheme, sep, _ = url.partition('://')
+    return bool(sep) and scheme.isalnum() and scheme[:1].isalpha()
