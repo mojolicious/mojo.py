@@ -4,11 +4,9 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from jinja2 import TemplateNotFound
 
-from mojolicious import (
-    App,
-    HTTPError,
-)
+from mojolicious import App, HTTPError
 from mojolicious.plugins.helpers import ExceptionInfo
 from mojolicious.renderer import RenderOptions
 
@@ -16,7 +14,7 @@ HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     app = App()
 
     @app.get('/teapot')
@@ -30,6 +28,12 @@ def t():
 
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestRenderer:
@@ -135,7 +139,8 @@ class TestTemplates:
         engine = app.renderer.engines['jinja']
         with pytest.raises(ValueError, match='inline template or a view path'):
             asyncio.run(engine.render(ctx, RenderOptions()))
-        with pytest.raises(Exception, match=r'outside\.html\.jinja'):
+        # Files outside of the view directories can't be rendered
+        with pytest.raises(TemplateNotFound, match=r'outside\.html\.jinja'):
             asyncio.run(engine.render(ctx, RenderOptions(view_path=Path('/outside.html.jinja'))))
 
 

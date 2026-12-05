@@ -6,17 +6,14 @@ from typing import Any
 
 import pytest
 
-from mojolicious import (
-    App,
-    Markup,
-)
+from mojolicious import App, Markup
 from mojolicious.hooks import Hooks
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     app = App()
     app.models.events = []
 
@@ -35,6 +32,12 @@ def t():
 
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestHelpers:

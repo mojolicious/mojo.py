@@ -7,11 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-    Headers,
-    Params,
-)
+from mojolicious import App, Headers, HTTPError, Params
 from mojolicious.body import Body, empty_stream
 from mojolicious.cookie import parse_cookie, stringify_cookie
 from mojolicious.mime import Mime
@@ -21,7 +17,7 @@ HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     app = App()
     app.max_request_size = 1024
 
@@ -54,6 +50,12 @@ def t():
 
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestHeaders:
@@ -136,13 +138,15 @@ class TestBody:
 
         body = self.body([b'x' * 10], [])
         body.max_message_size = 5
-        with pytest.raises(Exception, match='Maximum message size exceeded'):
+        with pytest.raises(HTTPError, match='Maximum message size exceeded') as error:
             asyncio.run(body.buffer())
+        assert error.value.status == 413
 
         body = self.body([gzip.compress(b'x' * 1000)], [('Content-Encoding', 'gzip')])
         body.max_message_size = 100
-        with pytest.raises(Exception, match='Maximum message size exceeded'):
+        with pytest.raises(HTTPError, match='Maximum message size exceeded') as error:
             asyncio.run(body.buffer())
+        assert error.value.status == 413
 
     def test_parsers(self):
         assert asyncio.run(self.body([b'{"a":', b'1}'], []).json()) == {'a': 1}

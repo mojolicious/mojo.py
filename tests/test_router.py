@@ -11,7 +11,7 @@ HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     app = App(home=HOME)
     app.router.namespaces = ['support.full_app.controllers']
     app.get('/missing-controller').to('missing#action')
@@ -19,6 +19,12 @@ def t():
     app.get('/firefox').requires('agent', r'Firefox').to(lambda ctx: ctx.render(text='Firefox'))
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestRouter:

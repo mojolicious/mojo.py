@@ -5,10 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-    Headers,
-)
+from mojolicious import App, Headers
 from mojolicious.request import ServerRequest
 from mojolicious.response import ServerResponse
 
@@ -21,9 +18,15 @@ def app():
 
 
 @pytest.fixture(scope='module')
-def t(app):
+def server(app):
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestStatic:

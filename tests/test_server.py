@@ -8,7 +8,6 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,8 @@ import pytest
 
 from mojolicious import UserAgent, UserAgentError
 from mojolicious.cli.server import CERTS, Listen
+
+from support.helpers import wait_for
 
 APP = """
 from mojolicious import App
@@ -38,15 +39,6 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
-
-
-def wait_for(check, timeout: float = 15) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if check():
-            return
-        time.sleep(0.05)
-    raise TimeoutError('Server did not start')
 
 
 @pytest.fixture
@@ -114,7 +106,7 @@ class TestServer:
             '-l', f'http+unix://{sock.replace("/", "%2F")}',
         )  # fmt: skip
         try:
-            wait_for(lambda: port_open(http) and port_open(https) and os.path.exists(sock))
+            wait_for(lambda: port_open(http) and port_open(https) and os.path.exists(sock), 'server')
 
             async def requests() -> list[str]:
                 async with UserAgent() as ua:
@@ -143,7 +135,7 @@ class TestServer:
             '-l', f'http+unix://{sock.replace("/", "%2F")}',
         )  # fmt: skip
         try:
-            wait_for(lambda: port_open(https) and os.path.exists(sock))
+            wait_for(lambda: port_open(https) and os.path.exists(sock), 'server')
 
             async def requests() -> None:
                 async with UserAgent(ca=str(CERT_DIR / 'ca.crt')) as ua:
@@ -167,7 +159,7 @@ class TestServer:
         tls = f'cert={CERT_DIR / "server.crt"}&key={CERT_DIR / "server.key"}&ca={CERT_DIR / "ca.crt"}&verify=1'
         process = start(tmp_path, '-l', f'https://127.0.0.1:{port}?{tls}')
         try:
-            wait_for(lambda: port_open(port))
+            wait_for(lambda: port_open(port), 'server')
 
             async def request(**options: Any) -> str:
                 async with UserAgent(ca=str(CERT_DIR / 'ca.crt'), **options) as ua:
@@ -184,7 +176,7 @@ class TestServer:
         port = free_port()
         process = start(tmp_path, '-l', f'https://127.0.0.1:{port}')
         try:
-            wait_for(lambda: port_open(port))
+            wait_for(lambda: port_open(port), 'server')
 
             async def request() -> str:
                 async with UserAgent(insecure=True) as ua:
@@ -198,7 +190,7 @@ class TestServer:
         port = free_port()
         process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', '--workers', '2', '-L', 'info')
         try:
-            wait_for(lambda: port_open(port))
+            wait_for(lambda: port_open(port), 'server')
 
             async def request() -> str:
                 async with UserAgent() as ua:
@@ -220,7 +212,7 @@ class TestServer:
         extra = "@app.get('/url')\nasync def url(ctx):\n    await ctx.render(text=ctx.url_for('index'))\n"
         process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', '--root-path', '/myapp', extra=extra)
         try:
-            wait_for(lambda: port_open(port))
+            wait_for(lambda: port_open(port), 'server')
 
             async def request() -> str:
                 async with UserAgent() as ua:
@@ -235,7 +227,7 @@ class TestServer:
         port = free_port()
         process = start(tmp_path, '-l', f'http://127.0.0.1:{port}')
         try:
-            wait_for(lambda: port_open(port))
+            wait_for(lambda: port_open(port), 'server')
 
             async def request() -> str:
                 async with UserAgent() as ua:

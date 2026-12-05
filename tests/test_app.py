@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import App, HTTPError
+from mojolicious import App, HTTPError, UserAgentError
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -259,9 +259,15 @@ async def ws_boom(ctx):
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestBasics:
@@ -455,7 +461,7 @@ class TestRealTime:
         assert 'WebSocket error' in caplog.text
 
     def test_websocket_not_found(self, t):
-        with pytest.raises(Exception, match='404'):
+        with pytest.raises(UserAgentError, match='handshake failed with status 404'):
             t.websocket_ok('/missing')
 
     def test_server_sent_events(self, t):

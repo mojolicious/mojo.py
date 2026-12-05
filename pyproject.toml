@@ -85,6 +85,10 @@ quote-style = "single"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
+[tool.ruff.lint.isort]
+# Helpers and fixtures shared by tests
+known-local-folder = ["support"]
+
 [tool.pyright]
 include = ["src", "tests"]
 venvPath = "."

@@ -6,19 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-    UserAgent,
-    UserAgentError,
-    WebSocketClosed,
-)
+from mojolicious import App, UserAgent, UserAgentError, WebSocketClosed
 from mojolicious.sse import SSEEvent, build_event, parse_event
+
+from support.helpers import wait_for
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     app = App()
     app.models.events = []
 
@@ -64,6 +61,12 @@ def t():
 
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestWebSockets:
@@ -143,14 +146,7 @@ class TestStreaming:
     def test_sse_disconnect(self, t):
         t.get_sse_ok('/sse-forever').sse_ok().sse_text_is('0').sse_finish_ok()
 
-        async def wait():
-            for _ in range(200):
-                if {'sse action cancelled', 'sse finished'} <= set(t.app.models.events):
-                    return True
-                await asyncio.sleep(0.01)
-            return False
-
-        assert t.run(wait())
+        wait_for(lambda: {'sse action cancelled', 'sse finished'} <= set(t.app.models.events), 'cancelled SSE action')
 
     def test_sse_encoding(self):
         data = build_event(SSEEvent(text='a\nb', type='greeting', id='1'))

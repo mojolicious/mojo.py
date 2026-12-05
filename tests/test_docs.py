@@ -5,7 +5,6 @@ import asyncio
 import re
 import subprocess
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,8 @@ from typing import Any
 import pytest
 
 from mojolicious import App, UserAgent
+
+from support.helpers import wait_for
 
 ROOT = Path(__file__).parent.parent
 DOCS = [ROOT / 'README.md', *sorted((ROOT / 'docs').glob('*.md'))]
@@ -57,7 +58,7 @@ def routing():
 class TestIntroduction:
     @pytest.fixture
     def t(self, intro):
-        return intro
+        return intro.reset_session()
 
     def test_hello_world(self, t):
         t.get_ok('/').status_is(200).body_is('Hello World!')
@@ -139,7 +140,7 @@ class TestIntroduction:
 class TestRouting:
     @pytest.fixture
     def t(self, routing):
-        return routing
+        return routing.reset_session()
 
     def test_examples(self, t):
         t.get_ok('/welcome').body_is('Hello there.')
@@ -226,12 +227,7 @@ class TestCookbook:
             assert t.run(notify('First')) == 'Sent to 1 subscribers'
             t.sse_ok().sse_text_is('First').sse_finish_ok()
             # The feed action gets cancelled when the client disconnects, and removes its queue
-            result = ''
-            for _ in range(100):
-                if (result := t.run(notify('Second'))) == 'Sent to 0 subscribers':
-                    break
-                time.sleep(0.01)
-            assert result == 'Sent to 0 subscribers'
+            wait_for(lambda: t.run(notify('Second')) == 'Sent to 0 subscribers', 'feed subscriber removed')
         assert app.new_mock_context().hello('Sara') == 'Hello Sara!'
         app.cli.run(['hello'])
         assert capsys.readouterr().out == 'Hello World!\n'

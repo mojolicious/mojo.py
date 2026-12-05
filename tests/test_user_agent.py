@@ -7,18 +7,13 @@ from typing import Any
 
 import pytest
 
-from mojolicious import (
-    App,
-    Params,
-    UserAgent,
-    UserAgentError,
-)
+from mojolicious import App, Params, UserAgent, UserAgentError
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
 @pytest.fixture(scope='module')
-def t():
+def server():
     app = App()
 
     @app.post('/echo')
@@ -38,6 +33,12 @@ def t():
 
     with app.test_ua() as t:
         yield t
+
+
+@pytest.fixture
+def t(server):
+    # One server per module for speed, but every test starts with a fresh session
+    return server.reset_session()
 
 
 class TestUserAgent:
