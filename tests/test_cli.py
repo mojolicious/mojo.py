@@ -1,5 +1,8 @@
 """Commands and application generators."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -120,15 +123,21 @@ def test_generators(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     main(['create-lite-app', 'lite.py'])
     main(['create-full-app'])
-    main(['create-plugin', 'mojolicious-plugin-test'])
+    main(['create-plugin', 'mojolicious-plugin-greeting'])
     main(['create-lite-app', 'lite.py'])
     assert '[exists] lite.py' in capsys.readouterr().err
     assert (tmp_path / 'lite.py').read_text().startswith('from mojolicious import App')
     assert 'secrets = ["' in (tmp_path / 'config.toml').read_text()
     assert (tmp_path / 'controllers' / 'example.py').exists()
-    assert (tmp_path / 'mojolicious-plugin-test' / 'src' / 'test' / '__init__.py').exists()
-    assert 'packages = ["src/test"]' in (tmp_path / 'mojolicious-plugin-test' / 'pyproject.toml').read_text()
+    assert (tmp_path / 'mojolicious-plugin-greeting' / 'src' / 'greeting' / '__init__.py').exists()
+    assert 'packages = ["src/greeting"]' in (tmp_path / 'mojolicious-plugin-greeting' / 'pyproject.toml').read_text()
     compile((tmp_path / 'lite.py').read_text(), 'lite.py', 'exec')
+
+    # The generated applications and plugins come with tests that need to pass
+    command = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', 'tests']
+    for directory, env in ((tmp_path, {}), (tmp_path / 'mojolicious-plugin-greeting', {'PYTHONPATH': 'src'})):
+        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, env={**os.environ, **env})
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_command_loading(tmp_path: Path, capsys):

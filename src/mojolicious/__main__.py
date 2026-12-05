@@ -108,7 +108,7 @@ def t():
 
 
 def test_welcome(t):
-    t.get_ok('/').status_is(200).text_like('h2', r'mojo\\.py')
+    t.get_ok('/').status_is(200).text_like('h2', r'Mojolicious')
 """,
     'pyproject.toml': """[project]
 name = "{name}"
