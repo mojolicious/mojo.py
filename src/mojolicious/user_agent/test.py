@@ -8,6 +8,7 @@ import threading
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import uvicorn
 import yaml
@@ -571,7 +572,7 @@ class TestUserAgent:
         return self._ws
 
     def _ws_url(self, url: str) -> str:
-        return url if '://' in url else self.url.replace('http', 'ws', 1) + url
+        return url if urlsplit(url).scheme else self.url.replace('http', 'ws', 1) + url
 
 
 class _WebSocketTask:

@@ -32,7 +32,11 @@ INDEX = """
 <h1>Welcome to the Mojolicious real-time web framework!</h1>
 <script>
   const ws = new WebSocket('{{ url_for('title') }}');
-  ws.onmessage = event => { document.body.innerHTML += `<p>${event.data}</p>`; };
+  ws.onmessage = event => {
+    const p = document.createElement('p');
+    p.textContent = event.data;
+    document.body.append(p);
+  };
   ws.onopen = event => { ws.send('https://mojolicious.org'); };
 </script>
 """

@@ -50,8 +50,8 @@ class WebSocket(EventEmitter):
         """Close the connection."""
         if self.is_closed:
             return
-        await self._send({'type': 'websocket.close', 'code': code, 'reason': reason})
-        await self._closed(code, reason)
+        if await self._transmit({'type': 'websocket.close', 'code': code, 'reason': reason}):
+            await self._closed(code, reason)
 
     async def receive(self) -> Any:
         """Wait for the next message, raises `WebSocketClosed` if the connection has been closed."""
@@ -73,10 +73,9 @@ class WebSocket(EventEmitter):
             raise WebSocketClosed(self.close_code or 1005, self.close_reason)
         if self.json_mode:
             message = json.dumps(message, ensure_ascii=False)
-        if isinstance(message, bytes):
-            await self._send({'type': 'websocket.send', 'bytes': message})
-        else:
-            await self._send({'type': 'websocket.send', 'text': str(message)})
+        frame = {'bytes': message} if isinstance(message, bytes) else {'text': str(message)}
+        if not await self._transmit({'type': 'websocket.send', **frame}):
+            raise WebSocketClosed(1006)
 
     async def _closed(self, code: int, reason: str) -> None:
         self.close_code = int(code)
@@ -90,6 +89,15 @@ class WebSocket(EventEmitter):
             except WebSocketClosed:
                 return
             yield message
+
+    async def _transmit(self, message: dict[str, Any]) -> bool:
+        try:
+            await self._send(message)
+        except OSError:
+            # ASGI servers raise OSError subclasses for connections that are already gone
+            await self._closed(1006, '')
+            return False
+        return True
 
     async def listen(self) -> None:
         """Dispatch incoming messages to `message` event listeners until the connection is closed."""

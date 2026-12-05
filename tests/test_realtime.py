@@ -8,6 +8,7 @@ import pytest
 
 from mojolicious import App, UserAgent, UserAgentError, WebSocketClosed
 from mojolicious.sse import SSEEvent, build_event, parse_event
+from mojolicious.websocket import WebSocket
 
 from support.helpers import wait_for
 
@@ -37,6 +38,16 @@ def server():
                 await asyncio.sleep(0.01)
         finally:
             app.models.events.append('sse action cancelled')
+
+    @app.get('/sse-chunks')
+    async def sse_chunks(ctx):
+        async def chunks():
+            # Event ends split across chunks, and an event with an encoding error that gets skipped
+            for chunk in [b'data: one', b'\r\n\r', b'\ndata: \xff\n\n', b'data: t', b'wo\n', b'\nda', b'ta: three\r\r']:
+                yield chunk
+                await asyncio.sleep(0.01)
+
+        await ctx.res.type('text/event-stream').send(chunks())
 
     @app.websocket('/close/:code')
     async def close(ctx):
@@ -136,6 +147,29 @@ class TestWebSockets:
             t.websocket_ok('/').closed_ok(4000)
         assert errors == [4000]
 
+    def test_websocket_gone(self):
+        async def receive() -> dict:
+            return {'type': 'websocket.disconnect', 'code': 1006}
+
+        async def send(message: dict) -> None:
+            raise ConnectionResetError
+
+        async def closed_connection() -> tuple[list[int], int | None, int]:
+            ws = WebSocket(receive, send)
+            codes: list[int] = []
+            ws.on('close', lambda code, reason: codes.append(code))
+            await ws.close()
+            await ws.close()
+            with pytest.raises(WebSocketClosed) as error:
+                await ws.send('too late')
+
+            fresh = WebSocket(receive, send)
+            with pytest.raises(WebSocketClosed) as fresh_error:
+                await fresh.send('gone')
+            return codes, ws.close_code, error.value.code + fresh_error.value.code
+
+        assert asyncio.run(closed_connection()) == ([1006], 1006, 2012)
+
 
 class TestStreaming:
     def test_stream_error_is_logged(self, t, caplog):
@@ -148,6 +182,28 @@ class TestStreaming:
 
         wait_for(lambda: {'sse action cancelled', 'sse finished'} <= set(t.app.models.events), 'cancelled SSE action')
 
+    def test_sse_waits_for_slow_clients(self):
+        async def run():
+            ctx = App().new_mock_context()
+            # Mock contexts never send the stream, like a client that stopped reading
+            await ctx.write_sse()
+            writer = asyncio.create_task(ctx.write_sse('hello'))
+            await asyncio.sleep(0.05)
+            assert not writer.done()
+            await ctx.emit('finish')
+            await asyncio.wait_for(writer, 1)
+            await asyncio.wait_for(ctx.write_sse('ignored'), 1)
+
+        asyncio.run(run())
+
+    def test_sse_chunks(self, t):
+        async def events():
+            async with UserAgent(base_url=t.url) as ua:
+                res = await ua.get('/sse-chunks', stream=True)
+                return [event.text async for event in res.sse()]
+
+        assert t.run(events()) == ['one', 'two', 'three']
+
     def test_sse_encoding(self):
         data = build_event(SSEEvent(text='a\nb', type='greeting', id='1'))
         assert data == b'event: greeting\r\ndata: a\r\ndata: b\r\nid: 1\r\n\r\n'
@@ -155,4 +211,16 @@ class TestStreaming:
         assert event == SSEEvent(text='a\nb', type='greeting', id='1')
         assert rest == b'data: partial'
         assert parse_event(b': comment\n\ndata: x\n\n') == (SSEEvent(text='x'), b'')
+        assert parse_event(b'data: \xff\n\ndata: ok\n\n') == (SSEEvent(text='ok'), b'')
         assert build_event(SSEEvent(comment='keep alive')) == b': keep alive\r\n\r\n'
+
+        # Only SSE line breaks split lines
+        assert build_event(SSEEvent(text='a\u2028b')) == 'data: a\u2028b\r\n\r\n'.encode()
+        assert build_event(SSEEvent(text='a\r\nb\rc\n')) == b'data: a\r\ndata: b\r\ndata: c\r\n\r\n'
+        assert build_event(SSEEvent(text='')) == b'data: \r\n\r\n'
+
+        # Line breaks would inject fields
+        with pytest.raises(ValueError, match='Event id cannot contain line breaks'):
+            build_event(SSEEvent(text='x', id='1\ndata: injected'))
+        with pytest.raises(ValueError, match='Event type cannot contain line breaks'):
+            build_event(SSEEvent(text='x', type='a\rb'))

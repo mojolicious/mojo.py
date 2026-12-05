@@ -168,9 +168,11 @@ class Renderer:
         output = result.output
         if self.auto_compress and len(output) >= self.min_compress_size:
             res.append('Vary', 'Accept-Encoding')
-            if _accepts_gzip(ctx.req.get('Accept-Encoding') or ''):
+            # Content that is already encoded, like pre-compressed files, must not be compressed again
+            if _accepts_gzip(ctx.req.get('Accept-Encoding') or '') and 'Content-Encoding' not in res.headers:
                 res.set('Content-Encoding', 'gzip')
-                output = gzip.compress(output)
+                # Level 9 is several times slower for barely smaller output, 6 is the zlib default
+                output = gzip.compress(output, compresslevel=6)
 
         if status is not None:
             res.status(status)
@@ -213,6 +215,6 @@ def _accepts_gzip(accept_encoding: str) -> bool:
     for part in accept_encoding.split(','):
         name, _, params = part.partition(';')
         if name.strip().lower() == 'gzip':
-            quality = re.search(r'q\s*=\s*([0-9.]+)', params)
+            quality = re.search(r'q\s*=\s*(\d+(?:\.\d+)?)', params)
             return quality is None or float(quality.group(1)) > 0
     return False

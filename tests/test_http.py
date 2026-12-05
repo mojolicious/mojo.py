@@ -2,7 +2,10 @@
 
 import asyncio
 import base64
+import gc
 import gzip
+import os
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -24,6 +27,18 @@ def server():
     @app.post('/echo')
     async def echo(ctx):
         await ctx.render(data=await ctx.req.buffer(), format='txt')
+
+    @app.post('/stream-echo')
+    async def stream_echo(ctx):
+        ctx.req.max_message_size = None
+        await ctx.res.send(ctx.req)
+
+    @app.post('/stream-ignore')
+    async def stream_ignore(ctx):
+        async def chunks():
+            yield b'ignored'
+
+        await ctx.res.send(chunks())
 
     @app.post('/form')
     async def form(ctx):
@@ -116,6 +131,9 @@ class TestMime:
         assert mime.detect('application/json, text/html;q=0.9') == ['json', 'html']
         assert mime.detect('text/html;q=0.1, application/json') == ['json', 'html']
         assert mime.detect('application/xml, text/xml') == ['xml']
+        # Not acceptable
+        assert mime.detect('application/json;q=0, text/html') == ['html']
+        assert mime.detect('application/json;q=0.0') == []
         assert mime.ext_type('xml') == 'application/xml'
         assert mime.ext_type('json') == 'application/json; charset=utf-8'
         assert mime.ext_type('png') == 'image/png'
@@ -147,6 +165,60 @@ class TestBody:
         with pytest.raises(HTTPError, match='Maximum message size exceeded') as error:
             asyncio.run(body.buffer())
         assert error.value.status == 413
+
+        # Unpacked in multiple steps
+        content = os.urandom(100_000) + b'x' * 300_000
+        body = self.body([gzip.compress(content)], [('Content-Encoding', 'gzip')])
+        assert asyncio.run(body.buffer()) == content
+
+    def test_form_parts_limit(self):
+        urlencoded = [('Content-Type', 'application/x-www-form-urlencoded')]
+        assert len(asyncio.run(self.body([b'&'.join([b'a=1'] * 1000)], urlencoded).form())) == 1000
+        with pytest.raises(HTTPError, match='Maximum number of form parts exceeded') as error:
+            asyncio.run(self.body([b'&'.join([b'a=1'] * 1001)], urlencoded).form())
+        assert error.value.status == 413
+        body = self.body([b'&'.join([b'a=1'] * 1001)], urlencoded)
+        body.max_form_parts = None
+        assert len(asyncio.run(body.form())) == 1001
+
+        multipart = [('Content-Type', 'multipart/form-data; boundary=b')]
+        part = b'--b\r\nContent-Disposition: form-data; name="f"; filename="f"\r\n\r\nx\r\n'
+        body = self.body([part * 1000 + b'--b--\r\n'], multipart)
+
+        async def count_files() -> int:
+            return len([upload async for upload in body.files()])
+
+        assert asyncio.run(count_files()) == 1000
+        asyncio.run(body.close())
+        body = self.body([part * 1001 + b'--b--\r\n'], multipart)
+        with pytest.raises(HTTPError, match='Maximum number of form parts exceeded'):
+            asyncio.run(body.form())
+        # Uploads parsed before the limit was reached are still released with the body
+        asyncio.run(body.close())
+
+    def test_upload_too_large(self):
+        # The upload in progress already went to a temporary file on disk, it must be closed right away
+        head = b'--b\r\nContent-Disposition: form-data; name="f"; filename="f"\r\n\r\n'
+        chunks = [head, *[b'x' * 65536] * 32, b'\r\n--b--\r\n']
+        body = self.body(chunks, [('Content-Type', 'multipart/form-data; boundary=b')])
+        body.max_message_size = 1536 * 1024
+        with pytest.raises(HTTPError, match='Maximum message size exceeded'):
+            asyncio.run(body.form())
+        asyncio.run(body.close())
+        gc.collect()
+
+    def test_gzip_bomb(self):
+        # 64 KiB of gzip data that unpacks to 64 MiB, it must not be unpacked all at once
+        body = self.body([gzip.compress(b'\0' * 64 * 1024 * 1024)], [('Content-Encoding', 'gzip')])
+        body.max_message_size = 1024 * 1024
+        tracemalloc.start()
+        try:
+            with pytest.raises(HTTPError, match='Maximum message size exceeded'):
+                asyncio.run(body.buffer())
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 8 * 1024 * 1024
 
     def test_parsers(self):
         assert asyncio.run(self.body([b'{"a":', b'1}'], []).json()) == {'a': 1}
@@ -216,6 +288,12 @@ class TestRequests:
         assert req.url == '/?a=1'
         assert req.userinfo == 'sri:secret'
         assert ServerRequest(method='GET', path='/', headers=Headers([('Authorization', 'Basic %%%')])).userinfo is None
+        # Authentication schemes are case-insensitive, and the scheme has to come first
+        for scheme in ('basic', 'BASIC'):
+            headers = Headers([('Authorization', f'{scheme}  {auth}')])
+            assert ServerRequest(method='GET', path='/', headers=headers).userinfo == 'sri:secret'
+        headers = Headers([('Authorization', f'Bearer Basic {auth}')])
+        assert ServerRequest(method='GET', path='/', headers=headers).userinfo is None
         assert ServerRequest(method='GET', path='/').userinfo is None
         assert asyncio.run(ServerRequest(method='GET', path='/').text()) == ''
         assert asyncio.run(Body(Headers(), empty_stream()).buffer()) == b''
@@ -237,6 +315,14 @@ class TestLimits:
         t.post_ok('/echo', body=gzip.compress(b'x' * 2000), headers={'Content-Encoding': 'gzip'}).status_is(413)
         t.post_ok('/limit', body=b'1234').status_is(200).body_is('1234')
         t.post_ok('/limit', body=b'12345').status_is(413)
+
+    def test_streamed_request_body(self, t):
+        # Streaming responses must not lose the parts of the request body that would be drained for other responses
+        t.post_ok('/stream-echo', body=b'hello').status_is(200).body_is('hello')
+        body = os.urandom(2 * 1024 * 1024)
+        t.post_ok('/stream-echo', body=body).status_is(200).body_is(body)
+        # Unread request bodies are only buffered up to a limit
+        t.post_ok('/stream-ignore', body=body).status_is(200).body_is('ignored')
 
     def test_body_consumed_twice(self, t):
         t.post_ok('/twice', body=b'Hello').status_is(200).body_is('1')

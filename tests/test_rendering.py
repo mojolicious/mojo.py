@@ -1,6 +1,8 @@
 """Renderer, Jinja templates, layouts, formats, compression, exception pages, and files."""
 
 import asyncio
+import gzip
+import os
 from pathlib import Path
 
 import pytest
@@ -90,6 +92,22 @@ class TestRenderer:
         with app.test_ua() as t:
             t.get_ok('/', headers={'Accept-Encoding': 'gzip;q=0, identity'}).header_exists_not('Content-Encoding')
             t.get_ok('/', headers={'Accept-Encoding': 'deflate, GZIP;q=0.5'}).header_is('Content-Encoding', 'gzip')
+            # Malformed quality values are ignored
+            t.get_ok('/', headers={'Accept-Encoding': 'gzip;q=.'}).status_is(200).header_is('Content-Encoding', 'gzip')
+            t.get_ok('/', headers={'Accept-Encoding': 'gzip;q=1.2.3'}).status_is(200)
+
+    def test_gzip_already_encoded(self):
+        app = App()
+        content = os.urandom(5000)
+
+        @app.get('/')
+        async def index(ctx):
+            ctx.res.set('Content-Encoding', 'gzip')
+            await ctx.render(data=gzip.compress(content))
+
+        with app.test_ua() as t:
+            t.get_ok('/', headers={'Accept-Encoding': 'gzip'}).status_is(200).header_is('Content-Encoding', 'gzip')
+            t.header_is('Vary', 'Accept-Encoding').body_is(content)
 
     def test_include_localizes_stash(self):
         app = App(home=HOME)
@@ -219,6 +237,7 @@ class TestFiles:
             t.get_ok('/files/report.txt').status_is(200).body_is('Report').header_exists_not('Content-Disposition')
             t.get_ok('/files/..%2Fsecret.txt').status_is(404)
             t.get_ok('/files/missing.txt').status_is(404)
+            t.get_ok('/files/report%00.txt').status_is(404)
             t.get_ok('/download').status_is(200).body_is('Report')
             t.header_is(
                 'Content-Disposition',

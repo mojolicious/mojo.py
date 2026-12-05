@@ -94,7 +94,7 @@ class ServerRequest(Body):
     def userinfo(self) -> str | None:
         """Basic authentication credentials in the form ``user:password``."""
         auth = self.get('Authorization')
-        if auth is None or (match := re.search(r'Basic (.+)$', auth)) is None:
+        if auth is None or (match := re.match(r'basic\s+(\S+)\s*$', auth, re.IGNORECASE)) is None:
             return None
         try:
             return base64.b64decode(match.group(1), validate=True).decode('utf-8', errors='replace')

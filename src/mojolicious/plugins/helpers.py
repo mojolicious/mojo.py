@@ -150,6 +150,9 @@ async def http_exception(ctx: 'Context', error: BaseException) -> bool:
     else:
         ctx.log.error('Server error', exc_info=error)
 
+    # Headers describing content that was never sent, like when the session could not be stored, do not fit the error
+    ctx.res.headers.remove('Content-Encoding').remove('Content-Length')
+
     # Do not wait for the rest of a request body that is too large
     if status == 413:
         ctx.res.set('Connection', 'close')
@@ -241,6 +244,10 @@ async def proxy_request(ctx: 'Context', method: str, url: str, **options: Any) -
     res = ctx.res.status(upstream.status)
     for name, value in headers:
         res.append(name, value)
+    # Responses to HEAD requests have no body, so the upstream connection would never be released
+    if ctx.req.method == 'HEAD':
+        await upstream.close()
+        return await res.send()
     await res.send(upstream)
 
 
@@ -283,13 +290,13 @@ def set_signed_cookie(ctx: 'Context', name: str, value: str, **options: Any) -> 
 
     >>> ctx.set_signed_cookie('user', 'sri', http_only=True)
     """
-    ctx.res.set_cookie(name, sign(ctx.app.secrets[0], value), **options)
+    ctx.res.set_cookie(name, sign(ctx.app.secrets[0], name, value), **options)
 
 
 def signed_cookie(ctx: 'Context', name: str) -> str | None:
     """Get the value of a signed cookie, if its signature can be verified with one of the application secrets."""
     cookie = ctx.req.cookies.get(name)
-    return None if cookie is None else verify(ctx.app.secrets, cookie)
+    return None if cookie is None else verify(ctx.app.secrets, name, cookie)
 
 
 async def txt_exception(ctx: 'Context', error: BaseException) -> bool:

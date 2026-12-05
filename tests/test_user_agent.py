@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from mojolicious import App, Params, UserAgent, UserAgentError
+from mojolicious.user_agent.response import UserAgentResponse
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -62,6 +64,20 @@ class TestUserAgent:
         status, data = t.run(follow('PUT', 308, body=b'data'))
         assert (data['method'], data['body']) == ('PUT', 'data')
 
+        # Multipart bodies are sent again, streamed ones cannot be
+        status, data = t.run(follow('POST', 307, files={'file': ('a.txt', b'uploaded')}))
+        assert (status, data['method']) == (200, 'POST')
+        assert 'uploaded' in data['body']
+
+        async def stream():
+            yield b'data'
+
+        async def streamed():
+            async with UserAgent(base_url=t.url, max_redirects=5) as ua:
+                return (await ua.post('/redirect/307/2', body=stream())).status
+
+        assert t.run(streamed()) == 307
+
     def test_redirect_limit(self, t):
         async def follow():
             async with UserAgent(base_url=t.url, max_redirects=2) as ua:
@@ -82,6 +98,35 @@ class TestUserAgent:
                 return await (await ua.post('/echo', body=chunks())).text()
 
         assert t.run(upload()) == 'Hello World'
+
+    def test_spooled_response(self, t, tmp_path):
+        data = os.urandom(2 * 1024 * 1024 + 1)
+
+        async def request() -> tuple[bool, bytes, bytes, bytes]:
+            async with UserAgent(base_url=t.url) as ua:
+                res = await ua.post('/echo', body=data)
+                # Large responses are kept in a temporary file until they are needed
+                rolled = res._spool._rolled  # pyright: ignore[reportAttributeAccessIssue]
+                await res.save(tmp_path / 'response.bin')
+                chunks = b''.join([chunk async for chunk in res])
+                buffered = await res.buffer()
+                await res.close()
+                return rolled, chunks, buffered, (tmp_path / 'response.bin').read_bytes()
+
+        rolled, chunks, buffered, saved = t.run(request())
+        assert rolled is True
+        assert chunks == data
+        assert buffered == data
+        assert saved == data
+
+    def test_save_streaming_body(self, t, tmp_path):
+        async def request() -> bytes:
+            async with UserAgent(base_url=t.url) as ua:
+                res = await ua.post('/echo', body=b'Hello World', stream=True)
+                await res.save(tmp_path / 'response.txt')
+                return (tmp_path / 'response.txt').read_bytes()
+
+        assert t.run(request()) == b'Hello World'
 
     def test_connection_error(self):
         async def request():
@@ -139,7 +184,15 @@ class TestUserAgent:
 
             assert t.run(requests()) == ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT', 'QUERY']
 
-    def test_max_response_size(self):
+    def test_max_response_size(self, monkeypatch):
+        closed: list[bool] = []
+        close = UserAgentResponse.close
+
+        async def tracking_close(self):
+            closed.append(True)
+            await close(self)
+
+        monkeypatch.setattr(UserAgentResponse, 'close', tracking_close)
         app = App()
 
         @app.get('/')
@@ -153,8 +206,10 @@ class TestUserAgent:
                     return len(await (await ua.get('/')).buffer())
 
             assert t.run(request(100)) == 100
+            assert closed == []
             with pytest.raises(UserAgentError, match='Maximum response size exceeded'):
                 t.run(request(99))
+            assert closed == [True]
 
 
 class TestTestUserAgent:
@@ -194,6 +249,10 @@ class TestTestUserAgent:
             async for message in ws:
                 await ws.send(json.dumps({'echo': message}))
 
+        @app.websocket('/ws/query')
+        async def ws_query(ctx):
+            await (await ctx.accept()).send(ctx.req.query_string)
+
         @app.get('/user')
         async def user(ctx):
             await ctx.render(text=ctx.session.get('user', 'none'))
@@ -208,3 +267,6 @@ class TestTestUserAgent:
             t.websocket_ok('/ws').send_ok('hi').message_ok().message_isnt('ho').message_unlike(r'^ho')
             t.json_message_is('hi', '/echo').json_message_has('/echo').json_message_hasnt('/missing')
             t.json_message_like(r'^h', '/echo').json_message_unlike(r'^x', '/echo').close_ok()
+            # Only the scheme is changed for the handshake, not URLs in the query
+            t.websocket_ok('/ws/query?next=ws://a&other=wss://b').message_ok()
+            t.message_is('next=ws://a&other=wss://b').close_ok()

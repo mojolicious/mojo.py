@@ -14,27 +14,46 @@ class SSEEvent:
     comment: str | None = None
 
 
+_SPLIT_RE = re.compile(r'\r\n|\r|\n')
+
+
 def build_event(event: SSEEvent) -> bytes:
     """Encode an event for an `text/event-stream` response."""
+    for name, value in (('type', event.type), ('id', event.id)):
+        if value is not None and ('\r' in value or '\n' in value):
+            raise ValueError(f'Event {name} cannot contain line breaks')
     lines: list[str] = []
     if event.comment is not None:
-        lines.extend(f': {line}' for line in event.comment.splitlines() or [''])
+        lines.extend(f': {line}' for line in _split_lines(event.comment))
     if event.text or event.comment is None:
         if event.type != 'message':
             lines.append(f'event: {event.type}')
-        lines.extend(f'data: {line}' for line in event.text.splitlines() or [''])
+        lines.extend(f'data: {line}' for line in _split_lines(event.text))
         if event.id is not None:
             lines.append(f'id: {event.id}')
     return ('\r\n'.join(lines) + '\r\n\r\n').encode()
 
 
-_EVENT_END_RE = re.compile(rb'\r\n\r\n|\n\n|\r\r')
+def _split_lines(value: str) -> list[str]:
+    # Only the line breaks of the SSE format, unlike str.splitlines(), without trailing empty lines (like Mojo::SSE)
+    lines = _SPLIT_RE.split(value)
+    while lines and lines[-1] == '':
+        lines.pop()
+    return lines or ['']
+
+
+EVENT_END_RE = re.compile(rb'\r\n\r\n|\n\n|\r\r')
 
 
 def parse_event(buffer: bytes) -> tuple[SSEEvent | None, bytes]:
     """Parse the first complete event from a buffer, returns the event (or `None`) and the remaining buffer."""
-    while (match := _EVENT_END_RE.search(buffer)) is not None:
-        block, buffer = buffer[: match.start()].decode(), buffer[match.end() :]
+    while (match := EVENT_END_RE.search(buffer)) is not None:
+        raw, buffer = buffer[: match.start()], buffer[match.end() :]
+        # Events with encoding errors are skipped, like in Perl's Mojo::SSE
+        try:
+            block = raw.decode()
+        except UnicodeDecodeError:
+            continue
         data: list[str] = []
         event = SSEEvent()
         has_fields = False

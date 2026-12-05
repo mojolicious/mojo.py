@@ -52,3 +52,14 @@ async all the way down, so blocking code should be moved to threads with `asynci
 ## Can I use Mojolicious with my favorite ASGI server?
 
 Yes, every application is an ASGI application with support for HTTP, WebSockets, and lifespan events.
+
+## What does "Your secret passphrase needs to be changed" mean?
+
+Mojolicious uses secret passphrases for security features such as signed cookies and sessions. It defaults to the
+public value `Insecure`, which means anyone could forge your session cookies, so we added this log message as a reminder.
+You can change the passphrase with `app.secrets`. Only the first passphrase is used to create new signatures, but all of
+them are used for verification, so you can rotate passphrases without invalidating existing sessions.
+
+```python
+app = App(secrets=['new_passw0rd', 'old_passw0rd', 'very_old_passw0rd'])
+```

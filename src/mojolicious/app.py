@@ -318,6 +318,8 @@ class App:
     def warmup(self) -> None:
         """Warm up caches, usually called automatically."""
         self._is_warm = True
+        if self.secrets == ['Insecure']:
+            self.log.warning('Your secret passphrase needs to be changed (see FAQ for more)')
         self.renderer.warmup()
         self.static.warmup()
 

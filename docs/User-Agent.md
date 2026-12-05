@@ -96,7 +96,14 @@ data = await res.yaml()
 dom = await res.html()
 dom = await res.xml()
 raw = await res.buffer()
+await res.save('/tmp/mojo.html')
+```
 
+Responses larger than 1 MiB are kept in a temporary file, and only read into memory when you ask for the whole body,
+so `res.save()` can store large downloads without using much memory. With the `stream` option the body is not read
+at all, and you can process it as it arrives.
+
+```python
 async with UserAgent() as ua:
     res = await ua.get('https://example.com/large.bin', stream=True)
     async for chunk in res:

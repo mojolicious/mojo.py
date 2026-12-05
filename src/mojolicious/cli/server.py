@@ -50,7 +50,7 @@ class Listen:
         tls = parts.scheme == 'https'
         return cls(
             host=parts.hostname or '0.0.0.0',
-            port=parts.port or 3000,
+            port=parts.port if parts.port is not None else 3000,
             uds=unquote(parts.netloc) if parts.scheme == 'http+unix' else None,
             fd=int(query['fd']) if 'fd' in query else None,
             tls=tls,

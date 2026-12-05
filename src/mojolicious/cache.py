@@ -19,6 +19,7 @@ class Cache[T]:
         """Cache a value."""
         if self.max_size <= 0:
             return
-        while len(self._entries) >= self.max_size:
+        # Replacing a value does not make the cache any larger
+        while key not in self._entries and len(self._entries) >= self.max_size:
             del self._entries[next(iter(self._entries))]
         self._entries[key] = value

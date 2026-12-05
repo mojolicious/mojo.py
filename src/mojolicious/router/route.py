@@ -46,6 +46,7 @@ class Route:
     def __call__[F: Action](self, fn: F) -> F:
         # Decorated functions name their route, like "index" for "@app.get('/')"
         self.default_name = getattr(fn, '__name__', self.default_name)
+        self._reset_lookup()
         self.to(fn)
         return fn
 
@@ -57,7 +58,17 @@ class Route:
         child.remove()
         self.children.append(child)
         child.parent = self
-        child.root = self.root
+        # Routes might have been generated before the subtree was attached to the router
+        root = self.root
+        queue = [child]
+        for route in queue:
+            route.root = root
+            if root is not None:
+                route.pattern.types = root.types
+                if route.requirements:
+                    root.cache = None
+            queue.extend(route.children)
+        self._reset_lookup()
         return child
 
     def any(self, *args: RouteArg, **constraints: PlaceholderType) -> 'Route':
@@ -100,6 +111,7 @@ class Route:
     def name(self, name: str) -> 'Route':
         """Set a custom name for the route, used to generate URLs."""
         self.custom_name = name
+        self._reset_lookup()
         return self
 
     def options(self, *args: RouteArg, **constraints: PlaceholderType) -> 'Route':
@@ -125,6 +137,7 @@ class Route:
     def remove(self) -> 'Route':
         """Remove the route from its parent."""
         if self.parent is not None:
+            self._reset_lookup()
             self.parent.children = [route for route in self.parent.children if route is not self]
             self.parent = None
         return self
@@ -196,3 +209,8 @@ class Route:
         while (parent := branch[-1].parent) is not None:
             branch.append(parent)
         return branch
+
+    def _reset_lookup(self) -> None:
+        # Names can change and routes can be added at any time, the router rebuilds its index on the next lookup
+        if self.root is not None:
+            self.root._lookup_index = None  # pyright: ignore[reportPrivateUsage]

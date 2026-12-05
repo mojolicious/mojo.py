@@ -132,6 +132,7 @@ ctx.req.request_id
 ctx.req.url
 ctx.req.userinfo
 ctx.req.max_message_size
+ctx.req.max_form_parts
 
 ctx.req.get('Accept')
 ctx.req.cookies.get('name')

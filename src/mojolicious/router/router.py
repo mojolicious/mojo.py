@@ -91,7 +91,8 @@ class Router(Route):
         return self._build_lookup_index().get(name)
 
     def load_action(self, controller: str, action: str) -> Callable[..., Any]:
-        """Load an action function from a controller module in one of the namespaces."""
+        """Load an action function from a controller module in one of the namespaces, only public functions defined
+        in the module itself can be actions."""
         module_name = controller.replace('/', '.')
         for namespace in self.namespaces:
             try:
@@ -100,13 +101,15 @@ class Router(Route):
                 if error.name is not None and f'{namespace}.{module_name}'.startswith(error.name):
                     continue
                 raise
-            if not callable(fn := getattr(module, action, None)):
+            fn = getattr(module, action, None)
+            # Action names can come from the URL, so private and imported functions must not be reachable
+            if action.startswith('_') or not callable(fn) or getattr(fn, '__module__', None) != module.__name__:
                 raise LookupError(f'Action "{action}" does not exist in controller "{controller}"')
             return fn
         raise LookupError(f'Controller "{controller}" does not exist')
 
     def lookup(self, name: str) -> Route | None:
-        """Find a route by name, with caching."""
+        """Find a route by name, with caching, the cache is reset whenever routes are added, removed, or renamed."""
         if self._lookup_index is None:
             self._lookup_index = self._build_lookup_index()
         return self._lookup_index.get(name)

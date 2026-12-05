@@ -49,6 +49,8 @@ class RequestLogger(logging.LoggerAdapter[logging.Logger]):
 def default_level(mode: str) -> int:
     """Log level for an operating mode, the `MOJO_LOG_LEVEL` environment variable takes precedence."""
     if (name := os.environ.get('MOJO_LOG_LEVEL')) is not None:
+        if name not in LEVELS:
+            raise ValueError(f'Unsupported log level "{name}"')
         return LEVELS[name]
     return TRACE if mode == 'development' else logging.INFO
 

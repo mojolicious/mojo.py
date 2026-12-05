@@ -1,13 +1,17 @@
 """ASGI adapter."""
 
 import asyncio
+import gzip
 from collections.abc import MutableMapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mojolicious import App
+from mojolicious import App, HTTPError
+from mojolicious.asgi import BODY_BUFFER_LIMIT, _Inbox
+from mojolicious.plugins import mount
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -35,6 +39,123 @@ def http_scope(path: str, **extra: Any) -> dict[str, Any]:
 
 
 class TestASGI:
+    def test_inbox(self):
+        """The disconnect watcher keeps receiving, request body chunks over the limit are kept in a temporary file."""
+        chunk = b'x' * (BODY_BUFFER_LIMIT // 2 + 1)
+        messages: list[dict[str, Any]] = [
+            *[{'type': 'http.request', 'body': bytes([n]) * len(chunk), 'more_body': True} for n in range(3)],
+            {'type': 'http.request', 'body': b'end', 'more_body': False},
+            {'type': 'http.disconnect'},
+        ]
+
+        async def receive() -> dict[str, Any]:
+            await asyncio.sleep(0)
+            return messages.pop(0)
+
+        async def run():
+            inbox = _Inbox(receive)
+            await inbox.wait_disconnect()
+            spooled = inbox._spool is not None
+            body = b''.join([part async for part in inbox.body()])
+            again = [part async for part in inbox.body()]
+            return spooled, body, inbox.disconnected, again
+
+        spooled, body, disconnected, again = asyncio.run(run())
+        assert spooled is True
+        assert body == b''.join(bytes([n]) * len(chunk) for n in range(3)) + b'end'
+        assert disconnected is True
+        assert again == []
+
+    def test_inbox_limit(self):
+        messages: list[dict[str, Any]] = [
+            {'type': 'http.request', 'body': b'abc', 'more_body': True},
+            {'type': 'http.request', 'body': b'def', 'more_body': False},
+            {'type': 'http.disconnect'},
+        ]
+
+        async def receive() -> dict[str, Any]:
+            return messages.pop(0)
+
+        async def run():
+            inbox = _Inbox(receive)
+            inbox.limit = lambda: 5
+            await inbox.wait_disconnect()
+            parts: list[bytes] = []
+            with pytest.raises(HTTPError, match='Maximum message size exceeded'):
+                async for part in inbox.body():
+                    parts.append(part)
+            return parts
+
+        assert asyncio.run(run()) == [b'abc']
+
+    def test_inbox_disconnect(self):
+        """A body that is cut off by a disconnect is not mistaken for a complete one."""
+        messages: list[dict[str, Any]] = [
+            {'type': 'http.request', 'body': b'abc', 'more_body': True},
+            {'type': 'http.disconnect'},
+        ]
+
+        async def receive() -> dict[str, Any]:
+            return messages.pop(0)
+
+        async def run():
+            parts: list[bytes] = []
+            with pytest.raises(HTTPError, match='Client disconnected'):
+                async for part in _Inbox(receive).body():
+                    parts.append(part)
+            return parts
+
+        assert asyncio.run(run()) == [b'abc']
+
+    def test_truncated_body(self):
+        app = App()
+        saved: list[int] = []
+
+        @app.put('/upload')
+        async def upload(ctx):
+            saved.append(len(await ctx.req.buffer()))
+            await ctx.render(text='saved')
+
+        scope = http_scope('/upload', method='PUT', headers=[(b'content-length', b'1000')])
+        sent = asgi(
+            app, scope, [{'type': 'http.request', 'body': b'x' * 100, 'more_body': True}, {'type': 'http.disconnect'}]
+        )
+        assert saved == []
+        assert sent[0]['status'] == 400
+
+    def test_streaming_with_unread_body(self):
+        """Streaming responses notice disconnects even when a large request body has not been read."""
+        app = App()
+        events: list[int] = []
+
+        @app.post('/events')
+        async def stream(ctx):
+            for n in range(100):
+                await ctx.write_sse(str(n))
+                events.append(n)
+                await asyncio.sleep(0.01)
+
+        async def run():
+            messages = [{'type': 'http.request', 'body': b'x' * 65536, 'more_body': True} for _ in range(40)]
+            disconnect = asyncio.Event()
+
+            async def receive() -> dict[str, Any]:
+                if messages:
+                    return messages.pop(0)
+                await disconnect.wait()
+                return {'type': 'http.disconnect'}
+
+            async def send(message: MutableMapping[str, Any]) -> None:
+                pass
+
+            task = asyncio.create_task(app(http_scope('/events', method='POST'), receive, send))
+            await asyncio.sleep(0.05)
+            disconnect.set()
+            await asyncio.wait_for(task, 1)
+
+        asyncio.run(run())
+        assert 0 < len(events) < 20
+
     def test_unsupported_scope(self):
         with pytest.raises(ValueError, match='Unsupported ASGI scope type "foo"'):
             asgi(App(), {'type': 'foo'}, [])
@@ -49,6 +170,18 @@ class TestASGI:
         sent = asgi(app, http_scope('/app/foo', root_path='/app', query_string=b'a=b'), [{'type': 'http.request'}])
         assert sent[1]['body'] == b'/foo /app/foo /app/foo?a=b'
 
+    def test_root_path_with_mount(self):
+        blog = App()
+
+        @blog.get('/post/:id').name('post')
+        async def post(ctx):
+            await ctx.render(text=f'{ctx.req.path} {ctx.url_for("post", id=2)}')
+
+        app = App()
+        app.plugin(mount, app=blog, path='/blog')
+        sent = asgi(app, http_scope('/app/blog/post/1', root_path='/app'), [{'type': 'http.request'}])
+        assert sent[1]['body'] == b'/post/1 /app/blog/post/2'
+
     def test_exception_after_response(self, caplog):
         app = App()
 
@@ -60,6 +193,63 @@ class TestASGI:
         sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
         assert sent[1]['body'] == b'Sent'
         assert 'Exception after response has been sent' in caplog.text
+
+    def test_session_store_exception(self, caplog):
+        """Sessions that cannot be stored result in a normal exception page, without the headers of the failed body."""
+        app = App(exception_format='txt', mode='production')
+
+        @app.get('/')
+        async def index(ctx):
+            ctx.session['when'] = datetime.now()
+            await ctx.res.set('Content-Encoding', 'gzip').length(23).send(gzip.compress(b'Never sent'))
+
+        sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
+        assert len(sent) == 2
+        assert sent[0]['status'] == 500
+        assert sent[0]['headers'] == [(b'content-type', b'text/plain; charset=utf-8'), (b'content-length', b'21')]
+        assert sent[1]['body'] == b'Internal Server Error'
+        assert 'Server error' in caplog.text
+        assert 'not JSON serializable' in caplog.text
+        assert 'Exception after response has been sent' not in caplog.text
+
+    def test_send_hook_exception(self):
+        app = App(exception_format='txt')
+
+        @app.hook('send:before')
+        async def before(ctx, body):
+            if ctx.req.path == '/broken':
+                raise ValueError('Broken hook')
+            if ctx.req.path == '/replaced':
+                await ctx.res.status(201).send('Replaced')
+
+        app.get('/broken').to(lambda ctx: ctx.render(text='Broken'))
+        app.get('/replaced').to(lambda ctx: ctx.render(text='Original'))
+
+        sent = asgi(app, http_scope('/broken'), [{'type': 'http.request'}])
+        assert len(sent) == 2
+        assert sent[0]['status'] == 500
+        assert b'ValueError: Broken hook' in sent[1]['body']
+
+        # Responses sent by the hook itself replace the original one
+        sent = asgi(app, http_scope('/replaced'), [{'type': 'http.request'}])
+        assert len(sent) == 2
+        assert sent[0]['status'] == 201
+        assert sent[1]['body'] == b'Replaced'
+
+    def test_websocket_session_store_exception(self, caplog):
+        app = App()
+
+        @app.websocket('/ws')
+        async def ws(ctx):
+            ctx.session['when'] = datetime.now()
+            await ctx.accept()
+
+        scope = {'type': 'websocket', 'path': '/ws', 'query_string': b'', 'headers': [],
+                 'extensions': {'websocket.http.response': {}}}  # fmt: skip
+        sent = asgi(app, scope, [{'type': 'websocket.connect'}])
+        assert [m['type'] for m in sent] == ['websocket.http.response.start', 'websocket.http.response.body']
+        assert sent[0]['status'] == 500
+        assert 'not JSON serializable' in caplog.text
 
     def test_websocket_denied_without_extension(self):
         app = App()

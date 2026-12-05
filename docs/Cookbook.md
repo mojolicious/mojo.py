@@ -220,7 +220,9 @@ JSON documents can be validated with `ctx.schema()`, as shown in the [Introducti
 ### Large File Uploads
 
 Request bodies are limited to `app.max_request_size` (16 MiB by default), but the limit can be changed for each
-request. By reading the body as a stream, large uploads never have to fit into memory.
+request. By reading the body as a stream, large uploads never have to fit into memory. Form bodies are also limited to
+`ctx.req.max_form_parts` (1000 fields and uploads by default), because many tiny fields cost far more memory and time
+than their size suggests.
 
 ```python
 from pathlib import Path

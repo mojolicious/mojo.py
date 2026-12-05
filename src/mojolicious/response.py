@@ -25,6 +25,8 @@ class ServerResponse:
 
     def __init__(self, sender: Sender, upgrade: Upgrade | None = None) -> None:
         self.headers = Headers()
+        # Hooks and the session only run once, even if they fail and an exception page is sent instead
+        self.is_finished = False
         self.is_sent = False
         self.status_code = 200
         self.upgrade = upgrade
@@ -48,15 +50,19 @@ class ServerResponse:
         """Send the response, the body can be a string, bytes, or an async iterable of bytes for streaming."""
         if self.is_sent:
             return
-        self.is_sent = True
 
-        if (ctx := self._ctx) is not None:
+        if (ctx := self._ctx) is not None and not self.is_finished:
+            self.is_finished = True
             app = ctx.app
             if (new_body := await app.hooks.run_hook('send:before', ctx, body)) is not None:
                 body = new_body
             if ctx.is_session_active:
                 app.session.store(ctx, ctx.session)
+            # Hooks can send a different response themselves
+            if self.is_sent:
+                return
 
+        self.is_sent = True
         await self._sender(self, body)
 
     def set(self, name: str, value: str) -> 'ServerResponse':

@@ -1,6 +1,7 @@
 """HTML/XML DOM parser and CSS selectors."""
 
 import re
+import time
 
 import pytest
 from markupsafe import Markup, escape
@@ -299,6 +300,13 @@ class TestManipulation:
 
 
 class TestParserSecurity:
+    def test_linear_text(self):
+        # Merging text one piece at a time used to be quadratic, this took more than 10 seconds
+        started = time.perf_counter()
+        dom = DOM('<p>' + 'a<' * 500_000)
+        assert time.perf_counter() - started < 3
+        assert dom.at('p').text() == 'a<' * 500_000
+
     def test_image_alias(self):
         dom = DOM('<image src="foo.png">test')
         assert dom.at('img').attr['src'] == 'foo.png'
@@ -3001,12 +3009,33 @@ def test_many_unclosed_markup_declarations_and_raw_text_elements(opener):
 
 
 def test_deeply_nested_tags():
+    deep = '<a>' * 500 + 'works' + '</a>' * 500
+    assert str(DOM(deep)) == deep
+
+    # Trees built with the API can be deeper than the parser allows, serializing them needs no recursion
+    dom = DOM('<a>' * 500 + '</a>' * 500)
+    for _ in range(19):
+        dom.find('a')[-1].append_content(DOM('<a>' * 500 + '</a>' * 500))
+    dom.find('a')[-1].append_content('works')
     huge = '<a>' * 10000 + 'works' + '</a>' * 10000
-    dom = DOM(huge)
     assert str(dom) == huge
     copy = DOM('<p></p>')
     copy.at('p').append_content(dom)
     assert str(copy) == f'<p>{huge}</p>'
+
+
+def test_nesting_depth_is_capped():
+    # Deeper elements become siblings like in browsers, so hostile markup cannot make parsing quadratic
+    for markup, xml in [('<span>' * 20000 + '</x>' * 20000, False), ('<a>' * 20000, True)]:
+        dom = DOM(markup, xml=xml)
+        elements = dom.find('span, a')
+        assert len(elements) == 20000
+        assert max(len(element.ancestors()) for element in elements[:600]) == 511
+        assert len(elements[-1].ancestors()) == 511
+
+    dom = DOM('<b><div>' + '<span>' * 20000 + '</b>' * 20000 + '<title>x</title>' * 100 + '<li>' * 100)
+    assert len(dom.find('span')) == 20000
+    assert len(dom.find('title')) == 100
 
 
 def test_void_elements_with_content():

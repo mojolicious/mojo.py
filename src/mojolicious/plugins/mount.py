@@ -5,6 +5,8 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from mojolicious.asgi import relative_path
+
 if TYPE_CHECKING:
     from mojolicious.app import App
 
@@ -21,7 +23,7 @@ class Mount:
 
     def matches(self, scope: MutableMapping[str, Any]) -> bool:
         """Check if a connection should be handled by the mounted application."""
-        path: str = scope['path']
+        path = relative_path(scope)
         if self.prefix and path != self.prefix and not path.startswith(self.prefix + '/'):
             return False
         if self.host is None:
@@ -30,9 +32,9 @@ class Mount:
         return self.host.search(host) is not None
 
     def scope(self, scope: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
-        """Scope for the mounted application, the prefix is moved from the path to the root path."""
-        path = scope['path'][len(self.prefix) :] or '/'
-        return {**scope, 'path': path, 'root_path': scope.get('root_path', '') + self.prefix}
+        """Scope for the mounted application, the prefix is added to the root path (the path always includes the
+        root path in ASGI)."""
+        return {**scope, 'root_path': scope.get('root_path', '') + self.prefix}
 
 
 def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None = None) -> Mount:
@@ -53,6 +55,9 @@ def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None =
         app.max_request_size = parent.max_request_size
 
         async def start(_: 'App') -> None:
+            # Again, because the parent might have changed them after mounting
+            app.secrets = parent.secrets
+            app.max_request_size = parent.max_request_size
             app.warmup()
             await app.hooks.server_start(app)
 

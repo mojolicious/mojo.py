@@ -99,6 +99,10 @@ _BLOCK = frozenset(
      'tfoot', 'th', 'thead', 'title', 'tr', 'tt', 'u', 'ul', 'xmp']
 )  # fmt: skip
 
+# Deeper elements are added as siblings, like in browsers (Chromium uses 512 too), this keeps every walk up the tree
+# short, so deeply nested markup cannot make parsing quadratic
+_MAX_DEPTH = 512
+
 
 def parse(text: str, xml: bool) -> RootNode:
     """Parse HTML or XML into a tree of nodes."""
@@ -111,10 +115,15 @@ class _Parser:
         self.xml = xml
         self.pos = 0
         self.unclosed: set[str] = set()
+        # Depth of elements by id, the nodes stay alive in the tree while parsing
+        self._depths: dict[int, int] = {}
+        # Text is collected and added at once, merging pieces one by one into a text node would be quadratic
+        self._text: list[str] = []
 
     def parse(self) -> RootNode:
         root = RootNode()
         current: ParentNode = root
+        self._depths[id(root)] = 0
         text, xml = self.text, self.xml
 
         while self.pos < len(text):
@@ -122,7 +131,7 @@ class _Parser:
 
             # Text
             if (match := self._match(_TEXT_RE)) is not None:
-                current.insert_text(html.unescape(match.group(0)))
+                self._text.append(html.unescape(match.group(0)))
                 continue
 
             # DOCTYPE, comment, CDATA and processing instruction
@@ -131,6 +140,7 @@ class _Parser:
                 if (match := self._match(regex)) is not None:
                     # DOCTYPE, CDATA (outside of foreign content) and processing instructions end at the first ">"
                     foreign = xml or kind == 'comment' or (kind == 'cdata' and _foreign(current))
+                    self._flush_text(current)
                     current.append_child(node_type(match.group(1) if foreign else self._first_gt(before, match)))
                     continue
 
@@ -147,13 +157,19 @@ class _Parser:
 
             # Runaway "<"
             if text.startswith('<', self.pos):
-                current.insert_text('<')
+                self._text.append('<')
                 self.pos += 1
                 continue
 
             break
 
+        self._flush_text(current)
         return root
+
+    def _flush_text(self, current: ParentNode) -> None:
+        if self._text:
+            current.insert_text(''.join(self._text))
+            self._text.clear()
 
     def _first_gt(self, start: int, match: re.Match[str]) -> str:
         # DOCTYPE, CDATA and processing instructions end at the first ">" in HTML
@@ -231,6 +247,7 @@ class _Parser:
         if not self.text.startswith('>', self.pos):
             return None
         self.pos += 1
+        self._flush_text(current)
 
         # End
         if start.group(1) is not None:
@@ -242,7 +259,10 @@ class _Parser:
         # Start ("image" is an alias for "img")
         if not xml and tag == 'image':
             tag = 'img'
+        if self._depths[id(current)] >= _MAX_DEPTH and (parent := current.parent) is not None:
+            current = parent
         current = _start(current, xml, tag, attrs)
+        self._depths[id(current)] = self._depths[id(current.parent)] + 1
 
         # Element without end tag (self-closing)
         if (not xml and tag in EMPTY) or ((xml or tag not in _BLOCK) and close):

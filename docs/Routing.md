@@ -142,7 +142,8 @@ app.get('/goodbye').to('foo#goodbye')
 
 `controller#action` strings refer to functions in modules from the namespaces in `app.router.namespaces`, which
 defaults to `['controllers']`. So `foo#goodbye` calls the function `goodbye` in the module `controllers.foo`, and
-`foo/bar#baz` the function `baz` in `controllers.foo.bar`.
+`foo/bar#baz` the function `baz` in `controllers.foo.bar`. Only public functions defined in the module itself can be
+actions, names starting with `_` and imported functions are not.
 
 ```python
 # controllers/foo.py

@@ -2,6 +2,7 @@
 
 import base64
 import json as _json
+import re
 import ssl
 from collections.abc import AsyncGenerator, AsyncIterable, Mapping
 from contextlib import asynccontextmanager
@@ -199,6 +200,9 @@ class UserAgent:
             options.method, options.url, params=_query(options.query), headers=request_headers, content=content,
             data=data, files=files_data,
         )  # fmt: skip
+        # Multipart bodies are streams, but the files are already in memory, so they can be sent again for redirects
+        if files_data is not None:
+            await request.aread()
         try:
             response = await self._client.send(request, stream=True)
             for _ in range(self.max_redirects):
@@ -213,7 +217,13 @@ class UserAgent:
         res = UserAgentResponse(response)
         res.max_message_size = self.max_response_size
         if not options.stream:
-            await res.buffer()
+            try:
+                # Large responses go to a temporary file, and are only read into memory when needed
+                await res._spool_body()  # pyright: ignore[reportPrivateUsage]
+            except BaseException:
+                # Do not leave the connection open, like for responses that are too large
+                await res.close()
+                raise
         return res
 
     @asynccontextmanager
@@ -241,7 +251,8 @@ class UserAgent:
         request_headers = {'User-Agent': self.name, **options.headers}
         if options.auth is not None:
             request_headers['Authorization'] = 'Basic ' + base64.b64encode(options.auth.encode()).decode()
-        ws_url = options.url.replace('ws://', 'http://', 1).replace('wss://', 'https://', 1)
+        # Only the scheme, like Perl's Mojo::UserAgent::Transactor
+        ws_url = re.sub(r'^ws(s?)://', r'http\1://', options.url, flags=re.IGNORECASE)
         try:
             async with self._client.websocket(
                 ws_url, params=_query(options.query), headers=request_headers, subprotocols=options.protocols or None
@@ -297,7 +308,7 @@ class _ClientWebSocket(WebSocket):
 
 def _redirect(request: httpx2.Request, response: httpx2.Response) -> dict[str, Any] | None:
     """Build the follow-up request for a redirect, `301`, `302` and `303` turn into `GET` without a body, while `307`
-    and `308` repeat the request, and credentials are never forwarded."""
+    and `308` repeat the request (unless the body was streamed), and credentials are never forwarded."""
     status = response.status_code
     if status not in (301, 302, 303, 307, 308) or (location := response.headers.get('Location')) is None:
         return None
@@ -306,7 +317,12 @@ def _redirect(request: httpx2.Request, response: httpx2.Response) -> dict[str, A
         headers.pop(name, None)
     url = response.url.join(location)
     if status in (307, 308):
-        return {'method': request.method, 'url': url, 'headers': headers, 'content': request.content}
+        # Streamed content cannot be sent again, like in Perl's Mojo::UserAgent::Transactor
+        try:
+            content = request.content
+        except httpx2.RequestNotRead:
+            return None
+        return {'method': request.method, 'url': url, 'headers': headers, 'content': content}
     for name in [name for name in headers if name.lower().startswith('content-')]:
         headers.pop(name)
     return {'method': 'HEAD' if request.method == 'HEAD' else 'GET', 'url': url, 'headers': headers}

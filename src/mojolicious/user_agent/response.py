@@ -6,7 +6,7 @@ import httpx2
 
 from mojolicious.body import Body
 from mojolicious.headers import Headers
-from mojolicious.sse import SSEEvent, parse_event
+from mojolicious.sse import EVENT_END_RE, SSEEvent, parse_event
 
 
 class UserAgentError(Exception):
@@ -66,14 +66,23 @@ class UserAgentResponse(Body):
 
     async def sse(self) -> AsyncIterator[SSEEvent]:
         """Iterate over Server-Sent Events, use the `stream=True` request option to receive them as they arrive."""
-        buffer = b''
+        # Chunks are only joined once an event is complete, so large events do not get copied over and over
+        chunks: list[bytes] = []
+        tail = b''
         async for chunk in self:
-            buffer += chunk
+            chunks.append(chunk)
+            # The end of an event can be split across chunks, it is never longer than 4 bytes
+            found = EVENT_END_RE.search(tail + chunk[:3]) is not None or EVENT_END_RE.search(chunk) is not None
+            tail = (tail + chunk)[-3:]
+            if not found:
+                continue
+            buffer = b''.join(chunks)
             while True:
                 event, buffer = parse_event(buffer)
                 if event is None:
                     break
                 yield event
+            chunks = [buffer] if buffer else []
 
     def _too_large(self) -> Exception:
         return UserAgentError('Maximum response size exceeded')

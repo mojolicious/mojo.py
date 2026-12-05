@@ -27,7 +27,9 @@ class Mime:
         for index, part in enumerate(accept.split(',')):
             if (match := _ACCEPT_RE.match(part)) is not None:
                 quality = float(match.group(2)) if match.group(2) is not None else 1.0
-                types.append((-quality, index, match.group(1).lower()))
+                # "q=0" means not acceptable (RFC 9110)
+                if quality > 0:
+                    types.append((-quality, index, match.group(1).lower()))
 
         exts: list[str] = []
         for _, _, mime_type in sorted(types):

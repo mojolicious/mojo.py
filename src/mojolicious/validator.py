@@ -54,7 +54,11 @@ def _like(v: 'Validation', name: str, value: Value, regex: str | re.Pattern[str]
 def _num(v: 'Validation', name: str, value: Value, minimum: float | None = None, maximum: float | None = None) -> bool:
     if isinstance(value, Upload) or re.fullmatch(r'-?[0-9]+', value) is None:
         return False
-    number = int(value)
+    try:
+        number = int(value)
+    except ValueError:
+        # Too many digits
+        return False
     return (minimum is None or number >= minimum) and (maximum is None or number <= maximum)
 
 

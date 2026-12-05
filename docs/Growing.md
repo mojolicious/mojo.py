@@ -391,8 +391,14 @@ expiration date in seconds from now.
 ctx.session['expiration'] = 3600
 ```
 
-And the whole session can be deleted by using the `expires` session value to set an absolute expiration date in the
-past.
+An expiration of `0` lets the session last until the browser is closed.
+
+```python
+ctx.session['expiration'] = 0
+```
+
+The `expires` session value can be used to set an absolute expiration date in epoch seconds instead, and the whole
+session can be deleted by setting it to a date in the past.
 
 ```python
 ctx.session['expires'] = 1

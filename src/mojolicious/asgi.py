@@ -2,16 +2,18 @@
 
 import asyncio
 import contextlib
+import tempfile
 import time
+from collections import deque
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, MutableMapping
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
-from mojolicious.body import empty_stream
+from mojolicious.body import CHUNK_SIZE, empty_stream
 from mojolicious.headers import Headers
 from mojolicious.logger import setup_logging
 from mojolicious.request import ServerRequest
 from mojolicious.response import ResponseBody, ServerResponse
-from mojolicious.util import status_message
+from mojolicious.util import HTTPError, status_message
 from mojolicious.websocket import WebSocket
 
 if TYPE_CHECKING:
@@ -24,6 +26,9 @@ type Receive = Callable[[], Awaitable[Message]]
 type Send = Callable[[Message], Awaitable[None]]
 
 _NO_BODY_STATUS = frozenset([204, 304])
+
+# Request body that is read before responses are sent, or buffered while streaming responses wait for a disconnect
+BODY_BUFFER_LIMIT = 1024 * 1024
 
 
 async def handle(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
@@ -48,49 +53,56 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
     streams: list[tuple[asyncio.Task[None], asyncio.Task[None]]] = []
 
     async def sender(res: ServerResponse, body: ResponseBody) -> None:
-        # The server closes the connection right after responses that leave the request body unread, so read a
-        # bounded amount of it first, to make sure clients get to see responses like "413" (lingering close)
-        await _drain(request_body)
         if isinstance(body, AsyncIterable):
             await send(_response_start(res, None))
             stream = asyncio.create_task(_stream(body, send, scope['method'] == 'HEAD'))
             # Actions that are still running, like loops writing Server-Sent Events, get cancelled when the client
             # disconnects
-            watcher = asyncio.create_task(_wait_disconnect(receive))
+            watcher = asyncio.create_task(inbox.wait_disconnect())
             watcher.add_done_callback(lambda task: task.cancelled() or handler.cancel())
             streams.append((stream, watcher))
             return
+        # The server closes the connection right after responses that leave the request body unread, so read a
+        # bounded amount of it first, to make sure clients get to see responses like "413" (lingering close). Not for
+        # streams, they might still be reading the request body themselves
+        await _drain(request_body)
         content = body.encode() if isinstance(body, str) else (body or b'')
         await send(_response_start(res, content))
         await send({'type': 'http.response.body', 'body': b'' if scope['method'] == 'HEAD' else content})
 
-    started = time.perf_counter()
-    request_body = _body(receive)
+    inbox = _Inbox(receive)
+    request_body = inbox.body()
     req = _request(scope, request_body, is_websocket=False)
     ctx = app.new_context(req, ServerResponse(sender))
+    # Actions can change the limit while they are running
+    inbox.limit = lambda: req.max_message_size
+    started = time.perf_counter()
     handler = asyncio.create_task(_handle_request(app, ctx))
     try:
-        await asyncio.wait([handler])
-    except asyncio.CancelledError:
-        handler.cancel()
-        raise
+        try:
+            await asyncio.wait([handler])
+        except asyncio.CancelledError:
+            handler.cancel()
+            raise
 
-    if streams:
-        # Wait for streaming responses to finish, or for the client to disconnect
-        stream, watcher = streams[0]
-        await asyncio.wait([stream, watcher], return_when=asyncio.FIRST_COMPLETED)
-        for task in (stream, watcher):
-            if not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-        if not stream.cancelled() and (error := stream.exception()) is not None:
-            ctx.log.error('Exception while streaming response', exc_info=error)
-    res = ctx.res
-    ctx.log.trace(f'{res.status_code} {status_message(res.status_code)} ({time.perf_counter() - started:.6f}s)')
-    await ctx.emit('finish')
-    # Uploads are only available while the request is handled, save them to keep them
-    await req.close()
+        if streams:
+            # Wait for streaming responses to finish, or for the client to disconnect
+            stream, watcher = streams[0]
+            await asyncio.wait([stream, watcher], return_when=asyncio.FIRST_COMPLETED)
+            for task in (stream, watcher):
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+            if not stream.cancelled() and (error := stream.exception()) is not None:
+                ctx.log.error('Exception while streaming response', exc_info=error)
+        res = ctx.res
+        ctx.log.trace(f'{res.status_code} {status_message(res.status_code)} ({time.perf_counter() - started:.6f}s)')
+        await ctx.emit('finish')
+    finally:
+        # Uploads and unread request body chunks are only available while the request is handled
+        inbox.close()
+        await req.close()
 
 
 async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
@@ -111,6 +123,7 @@ async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> 
         return
 
     async def upgrade(json_mode: bool, protocol: str | None) -> WebSocket:
+        res.is_finished = True
         if ctx.is_session_active:
             app.session.store(ctx, ctx.session)
         accept: Message = {'type': 'websocket.accept', 'headers': _raw_headers(res.headers)}
@@ -174,11 +187,16 @@ async def _lifespan(app: 'App', receive: Receive, send: Send) -> None:
             return
 
 
-def _request(scope: Scope, body: AsyncIterator[bytes], *, is_websocket: bool) -> ServerRequest:
+def relative_path(scope: Scope) -> str:
+    """Path without the root path, which ASGI servers and mounts include in the path."""
     root_path: str = scope.get('root_path', '')
     path: str = scope['path']
-    if root_path and path.startswith(root_path):
-        path = path[len(root_path) :] or '/'
+    return path[len(root_path) :] if root_path and path.startswith(root_path) else path
+
+
+def _request(scope: Scope, body: AsyncIterator[bytes], *, is_websocket: bool) -> ServerRequest:
+    root_path: str = scope.get('root_path', '')
+    path = relative_path(scope) or '/'
     client = scope.get('client')
     return ServerRequest(
         method=scope.get('method', 'GET'),
@@ -193,12 +211,8 @@ def _request(scope: Scope, body: AsyncIterator[bytes], *, is_websocket: bool) ->
     )
 
 
-def _raw_headers(headers: Headers, exclude: set[str] | None = None) -> list[tuple[bytes, bytes]]:
-    return [
-        (name.lower().encode('latin-1'), value.encode('latin-1'))
-        for name, value in headers
-        if exclude is None or name.lower() not in exclude
-    ]
+def _raw_headers(headers: Headers) -> list[tuple[bytes, bytes]]:
+    return [(name.lower().encode('latin-1'), value.encode('latin-1')) for name, value in headers]
 
 
 def _response_start(res: ServerResponse, content: bytes | None) -> Message:
@@ -208,22 +222,117 @@ def _response_start(res: ServerResponse, content: bytes | None) -> Message:
     return {'type': 'http.response.start', 'status': res.status_code, 'headers': _raw_headers(headers)}
 
 
-async def _body(receive: Receive) -> AsyncIterator[bytes]:
-    while True:
-        message = await receive()
-        if message['type'] != 'http.request':
-            return
-        yield message.get('body', b'')
+class _Inbox:
+    """Share the receive channel between the request body and the disconnect watcher of streaming responses.
+
+    Request body chunks the watcher receives are kept for the body, in a temporary file once there are more than
+    `BODY_BUFFER_LIMIT` bytes (like Perl's Mojo::Asset::File), so the watcher never stops receiving and always notices
+    disconnects. More than `limit()` bytes are not kept, and reading the body then fails with `413`. Reading also fails
+    if the client disconnects before the body is complete, so actions never mistake a partial body for a whole one."""
+
+    def __init__(self, receive: Receive) -> None:
+        self.disconnected = False
+        self.limit: Callable[[], int | None] = lambda: None
+        self._receive = receive
+        self._lock = asyncio.Lock()
+        self._ended = False
+        self._overflowed = False
+        self._kept = 0
+        self._memory: deque[bytes] = deque()
+        self._memory_size = 0
+        self._spool: IO[bytes] | None = None
+        self._spool_read = 0
+        self._spool_write = 0
+
+    async def body(self) -> AsyncIterator[bytes]:
+        while (chunk := await self._next()) is not None:
+            yield chunk
+
+    def close(self) -> None:
+        if self._spool is not None:
+            self._spool.close()
+
+    async def wait_disconnect(self) -> None:
+        while not self.disconnected:
+            async with self._lock:
+                if self.disconnected:
+                    return
+                message = await self._receive_message()
+            if message['type'] == 'http.request':
+                self._keep(message)
+
+    def _keep(self, message: Message) -> None:
         if not message.get('more_body', False):
+            self._ended = True
+        if not (chunk := message.get('body', b'')):
             return
+        if (limit := self.limit()) is not None and self._kept + len(chunk) > limit:
+            self._overflowed = True
+            return
+        self._kept += len(chunk)
+
+        # Once chunks go to the file, later ones have to follow until it is empty again, to keep the order
+        if self._spool is None and self._memory_size + len(chunk) <= BODY_BUFFER_LIMIT:
+            self._memory.append(chunk)
+            self._memory_size += len(chunk)
+            return
+        if self._spool is None:
+            self._spool = tempfile.TemporaryFile()  # noqa: SIM115
+        # Blocking file operations, because the watcher and the body share the file position
+        self._spool.seek(self._spool_write)
+        self._spool.write(chunk)
+        self._spool_write += len(chunk)
+
+    async def _next(self) -> bytes | None:
+        while True:
+            if (chunk := self._take()) is not None:
+                return chunk
+            if self._overflowed:
+                raise HTTPError(413, 'Maximum message size exceeded')
+            if self._ended:
+                return None
+            if self.disconnected:
+                raise HTTPError(400, 'Client disconnected before the request body was complete')
+            async with self._lock:
+                # The watcher might have received a message while we were waiting for the lock
+                if self._memory or self._spool is not None or self._ended or self.disconnected:
+                    continue
+                message = await self._receive_message()
+                if message['type'] == 'http.request':
+                    self._ended = not message.get('more_body', False)
+                    return message.get('body', b'')
+
+    def _take(self) -> bytes | None:
+        if self._memory:
+            chunk = self._memory.popleft()
+            self._memory_size -= len(chunk)
+            return chunk
+        if (spool := self._spool) is None:
+            return None
+        spool.seek(self._spool_read)
+        if chunk := spool.read(CHUNK_SIZE):
+            self._spool_read += len(chunk)
+            return chunk
+        spool.close()
+        self._spool = None
+        self._spool_read = self._spool_write = 0
+        return None
+
+    async def _receive_message(self) -> Message:
+        message = await self._receive()
+        if message['type'] == 'http.disconnect':
+            self.disconnected = True
+        return message
 
 
-async def _drain(body: AsyncIterator[bytes], limit: int = 1024 * 1024) -> None:
+async def _drain(body: AsyncIterator[bytes], limit: int = BODY_BUFFER_LIMIT) -> None:
     drained = 0
-    async for chunk in body:
-        drained += len(chunk)
-        if drained > limit:
-            break
+    # The client might already be gone, the response is sent anyway
+    with contextlib.suppress(HTTPError):
+        async for chunk in body:
+            drained += len(chunk)
+            if drained > limit:
+                break
 
 
 async def _stream(body: AsyncIterable[bytes], send: Send, head: bool) -> None:
@@ -231,8 +340,3 @@ async def _stream(body: AsyncIterable[bytes], send: Send, head: bool) -> None:
         async for chunk in body:
             await send({'type': 'http.response.body', 'body': chunk, 'more_body': True})
     await send({'type': 'http.response.body', 'body': b''})
-
-
-async def _wait_disconnect(receive: Receive) -> None:
-    while (await receive())['type'] != 'http.disconnect':
-        pass

@@ -1,6 +1,7 @@
 """Request context."""
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,6 +69,7 @@ class Context(EventEmitter):
         self._params: Params | None = None
         self._session: dict[str, Any] | None = None
         self._sse: asyncio.Queue[bytes | None] | None = None
+        self._sse_closed = False
         self._validation: Validation | None = None
         self._ws: WebSocket | None = None
 
@@ -121,7 +123,8 @@ class Context(EventEmitter):
 
     def finish_sse(self) -> None:
         """Finish the Server-Sent Events response."""
-        if self._sse is not None:
+        if self._sse is not None and not self._sse_closed:
+            self._sse_closed = True
             self._sse.put_nowait(None)
 
     @property
@@ -250,7 +253,8 @@ class Context(EventEmitter):
             await maybe_await(handler(self))
         elif handler is not None:
             await self.render(**handler)
-        await self.res.status(204).send()
+        if not self.res.is_sent:
+            await self.res.status(204).send()
 
     def schema(self, schema: Mapping[str, Any] | str) -> Callable[[Any], 'ValidatorResult']:
         """Get a JSON schema validation function."""
@@ -271,8 +275,13 @@ class Context(EventEmitter):
         file = Path(path)
         if directory is not None:
             base = Path(directory).resolve()
-            file = (base / file).resolve()
-            if not file.is_relative_to(base) or not file.is_file():
+            try:
+                file = (base / file).resolve()
+                found = file.is_relative_to(base) and file.is_file()
+            # Invalid paths, like with NUL characters
+            except ValueError:
+                found = False
+            if not found:
                 raise HTTPError(404)
         if download is not None:
             self.res.set('Content-Disposition', content_disposition(download))
@@ -360,7 +369,9 @@ class Context(EventEmitter):
         """
         if self._validation is None:
             params = await self.params()
-            data: dict[str, list[Value]] = {name: list(params.get_all(name)) for name in params.names()}
+            data: dict[str, list[Value]] = {}
+            for name, value in params:
+                data.setdefault(name, []).append(value)
             async for upload in self.req.files():
                 data.setdefault(upload.name, []).append(upload)
             csrf_token = self.session.get('csrf_token')
@@ -375,21 +386,32 @@ class Context(EventEmitter):
     ) -> None:
         """Write a Server-Sent Event, calling this method without text or comment just sends the response headers.
 
+        Waits until the event has been sent, so slow clients cannot make unsent events pile up in memory.
+
         >>> await ctx.write_sse('Hello World!')
         >>> await ctx.write_sse('Hello again!', type='greeting', id='23')
         >>> await ctx.write_sse(comment='Keep the connection alive')
         """
         if self._sse is None:
             queue = self._sse = asyncio.Queue[bytes | None]()
-            self.on('finish', lambda: queue.put_nowait(None))
+            self.on('finish', self._close_sse)
             await self.res.type('text/event-stream').set('Cache-Control', 'no-cache').send(_drain(queue))
-        if text is not None or comment is not None:
+        if (text is not None or comment is not None) and not self._sse_closed:
             self._sse.put_nowait(build_event(SSEEvent(text=text or '', type=type, id=id, comment=comment)))
+            await self._sse.join()
 
     @property
     def ws(self) -> 'WebSocket | None':
         """Established WebSocket connection."""
         return self._ws
+
+    def _close_sse(self) -> None:
+        self.finish_sse()
+        # The response is over, release all writers, even if the event they wait for will never be sent
+        if (queue := self._sse) is not None:
+            with contextlib.suppress(ValueError):
+                while True:
+                    queue.task_done()
 
     def _url_for_path(
         self,
@@ -433,6 +455,9 @@ class Flash:
 async def _drain(queue: asyncio.Queue[bytes | None]) -> AsyncIterator[bytes]:
     while (chunk := await queue.get()) is not None:
         yield chunk
+        # Resumed only after the server has sent the chunk
+        queue.task_done()
+    queue.task_done()
 
 
 def _escape_path(path: str) -> str:

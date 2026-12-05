@@ -122,7 +122,8 @@ async def form_for(
     >>> {% call tags.form_for('update_user', values={'id': 23}) %}...{% endcall %}
     """
     name = target
-    route = ctx.app.router.lookup(name)
+    # Paths are not route names
+    route = ctx.app.router.lookup(name) if not name.startswith('/') else None
     method = route.suggested_method() if route is not None else 'GET'
     query: dict[str, str] = {}
     if method != 'GET':

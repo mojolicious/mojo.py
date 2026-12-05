@@ -10,10 +10,10 @@ from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mojolicious.body import CHUNK_SIZE
+
 if TYPE_CHECKING:
     from mojolicious.context import Context
-
-CHUNK_SIZE = 64 * 1024
 
 _RANGE_RE = re.compile(r'^bytes=(\d+)?-(\d+)?')
 _ASSET_RE = re.compile(r'^([^.]+)\.([^.]+)\.(.+)$')
@@ -42,7 +42,8 @@ class Static:
         if req.method not in ('GET', 'HEAD') or not req.path.startswith(self.prefix + '/'):
             return False
 
-        relative = req.path.removeprefix(self.prefix + '/')
+        # Empty segments are dropped, so "/static//etc/passwd" cannot become an absolute path
+        relative = '/'.join(part for part in req.path.removeprefix(self.prefix + '/').split('/') if part)
         # Only canonical paths are allowed, URLs always use forward slashes, even on Windows
         normalized = posixpath.normpath(relative)
         if relative != normalized or normalized.startswith('..') or '\\' in relative:
@@ -73,15 +74,20 @@ class Static:
 
         # Weak comparison, because proxies like nginx turn ETags into weak ones when compressing responses
         if etag is not None and (if_none_match := req.get('If-None-Match')) is not None:
-            for match in re.split(r'\s*,\s*', if_none_match):
-                if match.removeprefix('W/').replace('"', '') in (etag, '*'):
-                    return True
+            # "If-Modified-Since" must be ignored when "If-None-Match" is present (RFC 9110)
+            return any(
+                match.removeprefix('W/').replace('"', '') in (etag, '*')
+                for match in re.split(r'\s*,\s*', if_none_match)
+            )
 
         if last_modified is not None and (if_modified_since := req.get('If-Modified-Since')) is not None:
             try:
                 since = parsedate_to_datetime(if_modified_since)
             except (TypeError, ValueError):
                 return False
+            # Dates without a time zone ("-0000") are GMT, like in Perl's Mojo::Date
+            if since.tzinfo is None:
+                since = since.replace(tzinfo=UTC)
             # HTTP dates have no microseconds
             return since >= last_modified.replace(microsecond=0)
 

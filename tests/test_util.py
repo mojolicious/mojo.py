@@ -5,6 +5,8 @@ import logging
 import sys
 from pathlib import Path
 
+import pytest
+
 from mojolicious.cache import Cache
 from mojolicious.logger import MojoFormatter, default_level
 from mojolicious.util import header_params, json_pointer, status_message
@@ -20,6 +22,8 @@ class TestUtil:
         cache.set('c', 3)
         assert len(cache) == 2
         assert cache.get('a') is None
+        cache.set('c', 4)
+        assert (cache.get('b'), cache.get('c')) == (2, 4)
         disabled: Cache[int] = Cache(max_size=0)
         disabled.set('a', 1)
         assert disabled.get('a') is None
@@ -34,6 +38,9 @@ class TestUtil:
         assert 'ValueError: Logged' in output
         monkeypatch.setenv('MOJO_LOG_LEVEL', 'warn')
         assert default_level('development') == logging.WARNING
+        monkeypatch.setenv('MOJO_LOG_LEVEL', 'WARN')
+        with pytest.raises(ValueError, match='Unsupported log level "WARN"'):
+            default_level('development')
 
     def test_util(self):
         assert status_message(299) == 'Unknown'

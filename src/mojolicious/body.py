@@ -3,11 +3,13 @@
 import asyncio
 import json
 import shutil
+import weakref
 import zlib
 from collections.abc import AsyncIterator
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl
 
 import yaml
 from python_multipart.multipart import MultipartParser, parse_options_header
@@ -19,8 +21,11 @@ from mojolicious.util import HTTPError
 if TYPE_CHECKING:
     from mojolicious.dom import DOM
 
-# Uploads larger than this are spooled to a temporary file
+# Uploads and spooled bodies larger than this are kept in a temporary file
 UPLOAD_MEMORY_LIMIT = 1024 * 1024
+
+# Compressed bodies are unpacked, and spooled bodies are read, in chunks of at most this size
+CHUNK_SIZE = 64 * 1024
 
 
 class Upload:
@@ -43,20 +48,11 @@ class Upload:
 
     async def read(self) -> bytes:
         """Read the whole upload into memory."""
-        return await asyncio.to_thread(self._read)
+        return await asyncio.to_thread(_read_all, self._file)
 
     async def save(self, path: str | Path) -> None:
         """Save the upload to a file."""
-        await asyncio.to_thread(self._save, Path(path))
-
-    def _read(self) -> bytes:
-        self._file.seek(0)
-        return self._file.read()
-
-    def _save(self, path: Path) -> None:
-        self._file.seek(0)
-        with path.open('wb') as target:
-            shutil.copyfileobj(self._file, target)
+        await asyncio.to_thread(_copy_to, self._file, Path(path))
 
     def _write(self, data: bytes) -> None:
         self.size += len(data)
@@ -69,10 +65,13 @@ class Body:
     def __init__(self, headers: Headers, stream: AsyncIterator[bytes]) -> None:
         self.auto_decompress = True
         self.headers = headers
+        # Many tiny fields cost far more memory and CPU than their size suggests
+        self.max_form_parts: int | None = 1000
         self.max_message_size: int | None = None
         self._stream = stream
         self._consumed = False
         self._buffer: bytes | None = None
+        self._spool: SpooledTemporaryFile[bytes] | None = None
         self._form: Params | None = None
         self._uploads: list[Upload] | None = None
 
@@ -83,11 +82,16 @@ class Body:
         """Release resources, like the temporary files of uploads."""
         for upload in self._uploads or []:
             upload.close()
+        if self._spool is not None:
+            self._spool.close()
 
     async def buffer(self) -> bytes:
         """Read the whole body into memory, the result is cached so it can be read again."""
         if self._buffer is None:
-            self._buffer = b''.join([chunk async for chunk in self._read_stream()])
+            if (spool := self._spool) is not None:
+                self._buffer = await asyncio.to_thread(_read_all, spool)
+            else:
+                self._buffer = b''.join([chunk async for chunk in self._read_stream()])
         return self._buffer
 
     async def files(self) -> AsyncIterator[Upload]:
@@ -114,6 +118,17 @@ class Body:
     async def json(self) -> Any:
         """Parse the body as JSON."""
         return json.loads(await self.buffer())
+
+    async def save(self, path: str | Path) -> None:
+        """Save the body to a file, without reading all of it into memory."""
+        if (spool := self._spool) is not None and self._buffer is None:
+            return await asyncio.to_thread(_copy_to, spool, Path(path))
+        target = await asyncio.to_thread(Path(path).open, 'wb')
+        try:
+            async for chunk in self._chunks():
+                await asyncio.to_thread(target.write, chunk)
+        finally:
+            target.close()
 
     def set(self, name: str, value: str) -> 'Body':
         """Set a header value."""
@@ -148,9 +163,14 @@ class Body:
         self._uploads = []
         content_type, options = parse_options_header(self.get('Content-Type') or '')
         if content_type == b'application/x-www-form-urlencoded':
-            self._form = Params((await self.buffer()).decode('utf-8', errors='replace'))
+            text = (await self.buffer()).decode('utf-8', errors='replace')
+            try:
+                self._form = Params(parse_qsl(text, keep_blank_values=True, max_num_fields=self.max_form_parts))
+            except ValueError as error:
+                raise _too_many_parts() from error
         elif content_type == b'multipart/form-data' and b'boundary' in options:
-            await _MultipartReader(self._form, self._uploads).read(options[b'boundary'], self._chunks())
+            reader = _MultipartReader(self._form, self._uploads, self.max_form_parts)
+            await reader.read(options[b'boundary'], self._chunks())
 
     def _too_large(self) -> Exception:
         return HTTPError(413, 'Maximum message size exceeded')
@@ -158,9 +178,22 @@ class Body:
     async def _chunks(self) -> AsyncIterator[bytes]:
         if self._buffer is not None:
             yield self._buffer
+        elif (spool := self._spool) is not None:
+            position = 0
+            while chunk := await asyncio.to_thread(_read_chunk, spool, position):
+                position += len(chunk)
+                yield chunk
         else:
             async for chunk in self._read_stream():
                 yield chunk
+
+    async def _spool_body(self) -> None:
+        """Read the whole body into a temporary file, which stays in memory for small bodies."""
+        spool = self._spool = SpooledTemporaryFile(max_size=UPLOAD_MEMORY_LIMIT)  # noqa: SIM115
+        # Bodies nobody closes still get their temporary file deleted
+        weakref.finalize(self, spool.close)
+        async for chunk in self._read_stream():
+            spool.write(chunk)
 
     async def _read_stream(self) -> AsyncIterator[bytes]:
         if self._consumed:
@@ -177,23 +210,34 @@ class Body:
 
         size = 0
         async for raw in self._stream:
-            chunk = decompressor.decompress(raw) if decompressor is not None else raw
-            # Count after decompression, so small gzip bodies cannot unpack to huge ones
-            size += len(chunk)
-            if limit is not None and size > limit:
-                raise self._too_large()
-            if chunk:
-                yield chunk
+            pending = raw
+            while pending:
+                if decompressor is None:
+                    chunk, pending = pending, b''
+                else:
+                    # Bounded steps, a single chunk of gzip data can unpack to more than a thousand times its size
+                    chunk = decompressor.decompress(pending, CHUNK_SIZE)
+                    pending = decompressor.unconsumed_tail
+                # Count after decompression, so small gzip bodies cannot unpack to huge ones
+                size += len(chunk)
+                if limit is not None and size > limit:
+                    raise self._too_large()
+                if chunk:
+                    yield chunk
         if decompressor is not None and (rest := decompressor.flush()):
+            if limit is not None and size + len(rest) > limit:
+                raise self._too_large()
             yield rest
 
 
 class _MultipartReader:
     """Collect form fields and file uploads from a streaming multipart parser."""
 
-    def __init__(self, form: Params, uploads: list[Upload]) -> None:
+    def __init__(self, form: Params, uploads: list[Upload], max_parts: int | None) -> None:
         self._form = form
         self._uploads = uploads
+        self._max_parts = max_parts
+        self._parts = 0
         self._header_field = b''
         self._header_value = b''
         self._headers: dict[bytes, bytes] = {}
@@ -213,9 +257,15 @@ class _MultipartReader:
                 'on_part_end': self._on_part_end,
             },
         )
-        async for chunk in stream:
-            parser.write(chunk)
-        parser.finalize()
+        try:
+            async for chunk in stream:
+                parser.write(chunk)
+            parser.finalize()
+        except BaseException:
+            # The upload in progress is not part of the body yet, so closing the body would not release it
+            if self._upload is not None:
+                self._upload.close()
+            raise
 
     def _on_part_begin(self) -> None:
         self._headers = {}
@@ -231,6 +281,9 @@ class _MultipartReader:
         self._header_field = self._header_value = b''
 
     def _on_headers_finished(self) -> None:
+        self._parts += 1
+        if self._max_parts is not None and self._parts > self._max_parts:
+            raise _too_many_parts()
         _, options = parse_options_header(self._headers.get(b'content-disposition', b''))
         name = options.get(b'name', b'').decode('utf-8', errors='replace')
         filename = options.get(b'filename')
@@ -252,6 +305,26 @@ class _MultipartReader:
         elif self._field is not None:
             self._form.append(self._field[0], self._field[1].decode('utf-8', errors='replace'))
         self._field = self._upload = None
+
+
+def _too_many_parts() -> HTTPError:
+    return HTTPError(413, 'Maximum number of form parts exceeded')
+
+
+def _copy_to(spool: SpooledTemporaryFile[bytes], path: Path) -> None:
+    spool.seek(0)
+    with path.open('wb') as target:
+        shutil.copyfileobj(spool, target)
+
+
+def _read_all(spool: SpooledTemporaryFile[bytes]) -> bytes:
+    spool.seek(0)
+    return spool.read()
+
+
+def _read_chunk(spool: SpooledTemporaryFile[bytes], position: int) -> bytes:
+    spool.seek(position)
+    return spool.read(CHUNK_SIZE)
 
 
 async def empty_stream() -> AsyncIterator[bytes]:

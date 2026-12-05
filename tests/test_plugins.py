@@ -67,6 +67,10 @@ class TestMount:
         async def blog_index(ctx):
             await ctx.render(text=f'Blog at {ctx.url_for("blog_post", id=1)}')
 
+        @blog.get('/blog-intro')
+        async def blog_intro(ctx):
+            await ctx.render(text=f'Intro at {ctx.req.path}')
+
         @blog.get('/post/:id').name('blog_post')
         async def blog_post(ctx):
             await ctx.render(text=f'Post {ctx.stash["id"]}')
@@ -93,9 +97,12 @@ class TestMount:
         t.get_ok('/blog').body_is('Blog at /blog/post/1')
         t.get_ok('/blog/post/23').body_is('Post 23')
         t.get_ok('/blogs').status_is(404)
+        # The prefix must only be removed once
+        t.get_ok('/blog/blog-intro').body_is('Intro at /blog-intro')
 
     def test_asgi_app(self, t):
-        t.get_ok('/raw/foo/bar').body_is('/raw /foo/bar')
+        # The path always includes the root path in ASGI
+        t.get_ok('/raw/foo/bar').body_is('/raw /raw/foo/bar')
         t.get_ok('/anything', headers={'Host': 'api.example.com'}).body_is(' /anything')
 
     def test_websockets_and_urls(self):
@@ -111,9 +118,12 @@ class TestMount:
             await ctx.render(text=str(len(await ctx.req.buffer())))
 
         app = App()
-        app.max_request_size = 10
         app.plugin(mount, app=chat, path='/chat')
+        # Changed after mounting, the mounted app gets them when the server starts
+        app.max_request_size = 10
+        app.secrets = ['s3cret']
         with app.test_ua() as t:
+            assert chat.secrets == ['s3cret']
             t.websocket_ok('/chat/ws').message_ok().message_like(r'^ws://127\.0\.0\.1:\d+/chat/ws$').close_ok()
             t.post_ok('/chat/upload', body=b'x' * 10).body_is('10')
             t.post_ok('/chat/upload', body=b'x' * 11).status_is(413)
@@ -137,3 +147,9 @@ class TestProxy:
 
             with frontend.test_ua() as t:
                 t.get_ok('/proxy').status_is(201).header_is('X-Backend', 'yes').body_is('Proxied ' * 200)
+
+                # Upstream connections are released even when the response has no body
+                for _ in range(3):
+                    t.head_ok('/proxy').status_is(201).header_is('X-Backend', 'yes').body_is('')
+                pool = frontend.ua._client._transport._pool  # pyright: ignore[reportAttributeAccessIssue]
+                assert not [connection for connection in pool.connections if not connection.is_idle()]

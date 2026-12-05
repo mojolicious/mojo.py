@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from mojolicious import App
-from mojolicious.router import Plan
+from mojolicious.router import Plan, Route
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -16,6 +16,8 @@ def server():
     app.router.namespaces = ['support.full_app.controllers']
     app.get('/missing-controller').to('missing#action')
     app.get('/missing-action').to('example#missing')
+    app.get('/private-action').to('example#_private')
+    app.get('/imported-action').to('example#basename')
     app.get('/firefox').requires('agent', r'Firefox').to(lambda ctx: ctx.render(text='Firefox'))
     with app.test_ua() as t:
         yield t
@@ -43,6 +45,26 @@ class TestRouter:
         removed.remove()
         assert removed.parent is None
         assert app.router.find('foo') is foo
+        assert app.router.lookup('foo') is foo
+        # Added after the first lookup
+        bar = app.get('/bar').name('bar')
+        assert app.router.lookup('bar') is bar
+        assert app.router.lookup('missing') is None
+        # Renamed and removed after the first lookup
+        bar.name('baz')
+        assert app.router.lookup('baz') is bar
+        assert app.router.lookup('bar') is None
+        bar.remove()
+        assert app.router.lookup('baz') is None
+        decorated = app.get('/decorated')
+        assert app.router.lookup('decorated') is decorated
+
+        # Decorated functions rename their route
+        @decorated
+        async def named_by_function(ctx): ...
+
+        assert app.router.lookup('named_by_function') is decorated
+        assert app.router.lookup('decorated') is None
         assert Plan().render() == ('', False)
 
         with app.test_ua() as t:
@@ -70,6 +92,22 @@ class TestRouter:
             t.get_ok('/headers', headers={'X-Test': 'no', 'X-Other': 'abc'}).status_is(404)
             t.get_ok('/headers', headers={'X-Test': 'yes'}).status_is(404)
 
+    def test_detached_routes(self):
+        app = App()
+        detached = Route()
+        detached.get('/secret').requires('headers', {'X-Admin': '^yes$'}).to(lambda ctx: ctx.render(text='Secret'))
+        nested = detached.any('/nested')
+        nested.get('/num/<id:num>').to(lambda ctx: ctx.render(text=ctx.stash['id']))
+        app.router.add_child(detached)
+        assert app.router.cache is None
+
+        with app.test_ua() as t:
+            t.get_ok('/secret', headers={'X-Admin': 'yes'}).body_is('Secret')
+            t.get_ok('/secret').status_is(404)
+            t.get_ok('/secret').status_is(404)
+            t.get_ok('/nested/num/23').body_is('23')
+            t.get_ok('/nested/num/abc').status_is(404)
+
     def test_broken_controller(self, tmp_path: Path, monkeypatch):
         (tmp_path / 'broken_controllers').mkdir()
         (tmp_path / 'broken_controllers' / 'broken.py').write_text('import missing_dependency_module\n')
@@ -83,6 +121,8 @@ class TestRouter:
     def test_missing_controllers_and_actions(self, t):
         t.get_ok('/missing-controller').status_is(500).body_like('Controller "missing" does not exist')
         t.get_ok('/missing-action').status_is(500).body_like('Action "missing" does not exist')
+        t.get_ok('/private-action').status_is(500).body_like('Action "_private" does not exist')
+        t.get_ok('/imported-action').status_is(500).body_like('Action "basename" does not exist')
 
     def test_url_for_roundtrip(self):
         app = App()

@@ -72,6 +72,8 @@ class TestValidator:
         assert v.required('name', 'upper').param() == 'SRI'
         assert v.required('file').upload().size(0, 10).is_valid()
         assert not v.required('num').num().is_valid()
+        # Too many digits for an integer
+        assert not validator.validation({'num': ['1' * 5000]}).required('num').num().is_valid()
         assert v.every_param('missing') == []
         assert not validator.validation({}).has_data
         upload.close()

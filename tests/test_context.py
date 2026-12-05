@@ -39,3 +39,12 @@ class TestContext:
         ctx = App().new_mock_context()
         asyncio.run(ctx.render(text='Mock'))
         assert ctx.res.is_sent
+
+    def test_respond_to_keeps_status(self):
+        app = App()
+        ctx = app.new_mock_context(headers=[('Accept', 'application/json')])
+        asyncio.run(ctx.respond_to(json={'json': {'hello': 'world'}}))
+        assert ctx.res.status_code == 200
+        ctx = app.new_mock_context(headers=[('Accept', 'image/png')])
+        asyncio.run(ctx.respond_to(json={'json': {'hello': 'world'}}))
+        assert ctx.res.status_code == 204

@@ -73,6 +73,7 @@ class TestListen:
         assert Listen.parse('http://*:8080').url == 'http://127.0.0.1:8080/'
         assert Listen.parse('http://[::1]:3000').url == 'http://[::1]:3000/'
         assert Listen.parse('http://127.0.0.1').port == 3000
+        assert Listen.parse('http://127.0.0.1:0').port == 0
         assert Listen.parse('http://*?fd=3').fd == 3
         assert Listen.parse('http+unix://%2Ftmp%2Fapp.sock').uds == '/tmp/app.sock'
         assert Listen.parse('http+unix://%2Ftmp%2Fapp.sock').url == 'http+unix:///tmp/app.sock'
