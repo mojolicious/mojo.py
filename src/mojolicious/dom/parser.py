@@ -2,6 +2,7 @@
 
 import html
 import re
+from html.entities import html5
 
 from mojolicious.dom.nodes import (
     EMPTY,
@@ -15,13 +16,6 @@ from mojolicious.dom.nodes import (
     TextNode,
 )
 
-_NAME_START_CHAR = (
-    r':A-Z_a-zÀ-ÖØ-öø-˿Ͱ-ͽͿ-῿‌-‍⁰-↏'
-    r'Ⰰ-⿯、-퟿豈-﷏ﷰ-�\U00010000-\U000effff'
-)
-_NAME_CHAR = _NAME_START_CHAR + r'\-0-9·̀-ͯ‿⁀'
-_NAME = f'[{_NAME_START_CHAR}][{_NAME_CHAR}]*'
-
 _TEXT_RE = re.compile(r'[^<]+', re.DOTALL)
 _DOCTYPE_RE = re.compile(
     r"""<!DOCTYPE\s*(\w+(?:(?:\s+\w+)?(?:\s+(?:"[^"]*"|'[^']*'))+)?(?:\s+\[.+?\])?\s*)>""", re.DOTALL | re.IGNORECASE
@@ -29,9 +23,15 @@ _DOCTYPE_RE = re.compile(
 _COMMENT_RE = re.compile(r'<!--(.*?)(?:--!?|(?<=<!--)-?(?=>))>', re.DOTALL)
 _CDATA_RE = re.compile(r'<!\[CDATA\[(.*?)\]\]>', re.DOTALL | re.IGNORECASE)
 _PI_RE = re.compile(r'<\?(.*?)\?>', re.DOTALL)
-_TAG_ATTR_RE = re.compile(rf"""\s*({_NAME})(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^>\s]*)))?""", re.DOTALL)
-_TAG_END_RE = re.compile(r'\s*(/)?\s*>', re.DOTALL)
-_TAG_START_RE = re.compile(rf'<(?:(/)\s*)?({_NAME})', re.DOTALL)
+_TAG_ATTR_RE = re.compile(r"""([^<>=\s/0-9.\-][^<>=\s/]*|/)(?:\s*=\s*(?:(["'])(.*?)\2|([^>\s]*)))?\s*""", re.DOTALL)
+_TAG_START_RE = re.compile(r'<(?:(/)\s*)?([^<>\s/0-9.\-][^<>\s/]*)\s*(?:=\s*)?')
+_MARKUP: dict[str, tuple[type[CDATANode | CommentNode | DoctypeNode | PINode], re.Pattern[str]]] = {
+    'cdata': (CDATANode, _CDATA_RE),
+    'comment': (CommentNode, _COMMENT_RE),
+    'doctype': (DoctypeNode, _DOCTYPE_RE),
+    'pi': (PINode, _PI_RE),
+}
+_ATTR_REF_RE = re.compile(r'&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)')
 
 _SCRIPT_NO_LT_RE = re.compile(r'[^<]*', re.DOTALL)
 _SCRIPT_NO_LT_OR_DASH_RE = re.compile(r'[^<\-]*', re.DOTALL)
@@ -110,6 +110,7 @@ class _Parser:
         self.text = text
         self.xml = xml
         self.pos = 0
+        self.unclosed: set[str] = set()
 
     def parse(self) -> RootNode:
         root = RootNode()
@@ -124,26 +125,18 @@ class _Parser:
                 current.insert_text(html.unescape(match.group(0)))
                 continue
 
-            # DOCTYPE
-            if (match := self._match(_DOCTYPE_RE)) is not None:
-                current.append_child(DoctypeNode(match.group(1) if xml else self._first_gt(before, match)))
-                continue
+            # DOCTYPE, comment, CDATA and processing instruction
+            if (kind := _markup_kind(text, before)) is not None and kind not in self.unclosed:
+                node_type, regex = _MARKUP[kind]
+                if (match := self._match(regex)) is not None:
+                    # DOCTYPE, CDATA (outside of foreign content) and processing instructions end at the first ">"
+                    foreign = xml or kind == 'comment' or (kind == 'cdata' and _foreign(current))
+                    current.append_child(node_type(match.group(1) if foreign else self._first_gt(before, match)))
+                    continue
 
-            # Comment
-            if (match := self._match(_COMMENT_RE)) is not None:
-                current.append_child(CommentNode(match.group(1)))
-                continue
-
-            # CDATA
-            if (match := self._match(_CDATA_RE)) is not None:
-                foreign = xml or _foreign(current)
-                current.append_child(CDATANode(match.group(1) if foreign else self._first_gt(before, match)))
-                continue
-
-            # Processing instruction
-            if (match := self._match(_PI_RE)) is not None:
-                current.append_child(PINode(match.group(1) if xml else self._first_gt(before, match)))
-                continue
+                # Without an end for this one, there is none for later ones either (DOCTYPE can fail for other reasons)
+                if kind != 'doctype':
+                    self.unclosed.add(kind)
 
             # Tag
             if (start := self._match(_TAG_START_RE)) is not None:
@@ -224,17 +217,20 @@ class _Parser:
         tag = start.group(2) if xml else start.group(2).lower()
 
         # Attributes
-        attrs: dict[str, str] = {}
-        while self.pos < len(self.text) and (attr := self._match(_TAG_ATTR_RE)) is not None:
+        attrs: dict[str, str | None] = {}
+        close = False
+        while (attr := self._match(_TAG_ATTR_RE)) is not None:
             name = attr.group(1) if xml else attr.group(1).lower()
-            value = attr.group(2) if attr.group(2) is not None else attr.group(3)
-            value = value if value is not None else attr.group(4)
-            attrs[name] = html.unescape(value or '')
+            if name == '/':
+                close = True
+            else:
+                value = attr.group(3) if attr.group(3) is not None else attr.group(4)
+                attrs[name] = None if value is None else _unescape_attr(value)
 
         # No full tag
-        if (end := self._match(_TAG_END_RE)) is None:
+        if not self.text.startswith('>', self.pos):
             return None
-        close = end.group(1) is not None
+        self.pos += 1
 
         # End
         if start.group(1) is not None:
@@ -252,8 +248,9 @@ class _Parser:
         if (not xml and tag in EMPTY) or ((xml or tag not in _BLOCK) and close):
             current = _end(current, xml, tag)
 
-        # Raw text elements (not in foreign content)
-        if xml or (tag not in RAW and tag not in RCDATA) or _foreign(current.parent):
+        # Raw text elements (not in foreign content, and without an end tag for an element, there is none for later
+        # elements of the same type either)
+        if xml or (tag not in RAW and tag not in RCDATA) or tag in self.unclosed or _foreign(current.parent):
             return current
 
         # "script" (allows nested tags inside HTML comments)
@@ -265,12 +262,25 @@ class _Parser:
 
         raw_re = re.compile(rf'(.*?)</{re.escape(tag)}(?=[\s/>])[^>]*>?', re.DOTALL | re.IGNORECASE)
         if (raw := self._match(raw_re)) is None:
+            self.unclosed.add(tag)
             return current
         if tag in RCDATA:
             current.append_child(TextNode(html.unescape(raw.group(1))))
         else:
             current.append_child(TextNode(raw.group(1), raw=True))
         return _end(current, xml, tag)
+
+
+def _markup_kind(text: str, pos: int) -> str | None:
+    # Only trying the regex for the opener keeps failures fast
+    opener = text[pos : pos + 9].upper()
+    if opener.startswith('<!--'):
+        return 'comment'
+    if opener == '<!DOCTYPE':
+        return 'doctype'
+    if opener == '<![CDATA[':
+        return 'cdata'
+    return 'pi' if opener.startswith('<?') else None
 
 
 def _end(current: ParentNode, xml: bool, tag: str) -> ParentNode:
@@ -292,6 +302,23 @@ def _end(current: ParentNode, xml: bool, tag: str) -> ParentNode:
     return current
 
 
+def _attr_ref(match: re.Match[str]) -> str:
+    # Legacy named references without ";" are not decoded if followed by an alphanumeric character or "="
+    name = match.group(1)
+    if name.startswith('#'):
+        return html.unescape(match.group(0))
+    if name in html5:
+        return html5[name]
+    for end in range(len(name) - 1, 1, -1):
+        if name[:end] in html5:
+            return match.group(0) if name[end].isalnum() or name[end] == '=' else html5[name[:end]] + name[end:]
+    return match.group(0)
+
+
+def _unescape_attr(value: str) -> str:
+    return _ATTR_REF_RE.sub(_attr_ref, value)
+
+
 def _foreign(node: ParentNode | None) -> bool:
     # Search stack for SVG and MathML elements, but stop at HTML integration points
     while isinstance(node, ElementNode):
@@ -300,14 +327,14 @@ def _foreign(node: ParentNode | None) -> bool:
         if node.tag in _INTEGRATION:
             return False
         if node.tag == 'annotation-xml' and re.match(
-            r'^(?:text/html|application/xhtml\+xml)$', node.attrs.get('encoding', ''), re.IGNORECASE
+            r'^(?:text/html|application/xhtml\+xml)$', node.attrs.get('encoding') or '', re.IGNORECASE
         ):
             return False
         node = node.parent
     return False
 
 
-def _start(current: ParentNode, xml: bool, tag: str, attrs: dict[str, str]) -> ParentNode:
+def _start(current: ParentNode, xml: bool, tag: str, attrs: dict[str, str | None]) -> ParentNode:
     # Autoclose optional HTML elements
     if not xml and isinstance(current, ElementNode):
         if tag in _END:

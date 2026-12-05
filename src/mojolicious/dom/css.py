@@ -272,8 +272,10 @@ def _is_scoped(selector: _Complex) -> bool:
 
 
 def _match_attr(selector: _Attr, current: ElementNode) -> bool:
-    if (value := current.attrs.get(selector.name)) is None:
+    if selector.name not in current.attrs:
         return False
+    if (value := current.attrs[selector.name]) is None:
+        return selector.value is None
     return selector.value is None or selector.value.search(value) is not None
 
 
@@ -307,8 +309,8 @@ def _match_namespace(namespace: str, current: ElementNode) -> bool:
     attr = 'xmlns' if prefix is None else f'xmlns:{prefix.group(1)}'
     node: Node | None = current
     while isinstance(node, ElementNode):
-        if (value := node.attrs.get(attr)) is not None:
-            return value == namespace
+        if attr in node.attrs:
+            return (node.attrs[attr] or '') == namespace
         node = node.parent
     # Failing to match yields true if searching for no namespace, false otherwise
     return namespace == ''

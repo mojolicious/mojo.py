@@ -152,12 +152,42 @@ class ParentNode(Node):
         else:
             self.append_child(TextNode(text))
 
-    def serialize(self, xml: bool) -> str:
-        return ''.join(child.serialize(xml) for child in self.children)
+    def clone(self) -> 'ParentNode':
+        # Iterative, so deeply nested trees don't exceed the recursion limit
+        root = self._shallow_clone()
+        stack: list[tuple[ParentNode, ParentNode]] = [(self, root)]
+        while stack:
+            original, copy = stack.pop()
+            for child in original.children:
+                if isinstance(child, ParentNode):
+                    child_copy = child._shallow_clone()
+                    stack.append((child, child_copy))
+                else:
+                    child_copy = child.clone()
+                copy.append_child(child_copy)
+        return root
 
-    def _clone_children(self, clone: 'ParentNode') -> None:
-        for child in self.children:
-            clone.append_child(child.clone())
+    def serialize(self, xml: bool) -> str:
+        # Iterative, so deeply nested trees don't exceed the recursion limit (strings on the stack are end tags)
+        parts: list[str] = []
+        stack: list[Node | str] = [self]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, ElementNode):
+                parts.append(item.start_tag(xml))
+                if item.children:
+                    stack.append(f'</{item.tag}>')
+                    stack.extend(reversed(item.children))
+            elif isinstance(item, ParentNode):
+                stack.extend(reversed(item.children))
+            else:
+                parts.append(item.serialize(xml))
+        return ''.join(parts)
+
+    def _shallow_clone(self) -> 'ParentNode':
+        raise NotImplementedError
 
 
 class RootNode(ParentNode):
@@ -165,41 +195,35 @@ class RootNode(ParentNode):
 
     __slots__ = ()
 
-    def clone(self) -> 'RootNode':
-        root = RootNode()
-        self._clone_children(root)
-        return root
+    def _shallow_clone(self) -> 'RootNode':
+        return RootNode()
 
 
 class ElementNode(ParentNode):
-    """Element with attributes."""
+    """Element with attributes, boolean attributes have the value `None`."""
 
     __slots__ = ('attrs', 'tag')
 
-    def __init__(self, tag: str, attrs: dict[str, str] | None = None) -> None:
+    def __init__(self, tag: str, attrs: dict[str, str | None] | None = None) -> None:
         super().__init__()
         self.tag = tag
-        self.attrs: dict[str, str] = attrs if attrs is not None else {}
+        self.attrs: dict[str, str | None] = attrs if attrs is not None else {}
 
-    def clone(self) -> 'ElementNode':
-        element = ElementNode(self.tag, dict(self.attrs))
-        self._clone_children(element)
-        return element
-
-    def serialize(self, xml: bool) -> str:
+    def start_tag(self, xml: bool) -> str:
+        """Start tag, it also closes the element if there are no children."""
         parts = ['<', self.tag]
         for name, value in self.attrs.items():
-            if value == '':
+            if value is None:
                 parts.append(f' {name}="{name}"' if xml else f' {name}')
             else:
                 parts.append(f' {name}="{xml_escape(value)}"')
-        if xml:
-            if self.children:
-                parts.extend(['>', super().serialize(xml), '</', self.tag, '>'])
-            else:
-                parts.append(' />')
-        elif self.tag not in EMPTY:
-            parts.extend(['>', super().serialize(xml), '</', self.tag, '>'])
-        else:
+        if self.children:
             parts.append('>')
+        elif xml:
+            parts.append(' />')
+        else:
+            parts.append('>' if self.tag in EMPTY else f'></{self.tag}>')
         return ''.join(parts)
+
+    def _shallow_clone(self) -> 'ElementNode':
+        return ElementNode(self.tag, dict(self.attrs))

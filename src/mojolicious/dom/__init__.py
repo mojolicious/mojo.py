@@ -22,6 +22,7 @@ from mojolicious.dom.parser import RAW, parse
 
 type Content = str | DOM
 type FormValue = str | list[str] | None
+type Attrs = dict[str, str | None]
 type ValueNode = TextNode | CDATANode | CommentNode | DoctypeNode | PINode
 
 _TYPES: dict[type[Node], str] = {
@@ -56,7 +57,7 @@ class DOM:
 
     def __init__(self, markup: str = '', *, xml: bool | None = None) -> None:
         if xml is None:
-            xml = re.match(r'^\s*<\?xml', markup, re.IGNORECASE) is not None
+            xml = re.match(r'^\ufeff?\s*<\?xml[\s?]', markup, re.IGNORECASE) is not None
         self.xml = xml
         self._node: Node = parse(markup, xml)
 
@@ -80,13 +81,13 @@ class DOM:
         >>> str(DOM.new_tag('div', 'Hello', class_='greeting', data={'id': 23}))
         '<div class="greeting" data-id="23">Hello</div>'
         """
-        processed: dict[str, str] = {}
+        processed: Attrs = {}
         for key, value in attrs.items():
             if key == 'data' and isinstance(value, Mapping):
                 for data_key, data_value in value.items():  # pyright: ignore[reportUnknownVariableType]
-                    processed[f'data-{_attr_name(str(data_key))}'] = str(data_value)  # pyright: ignore[reportUnknownArgumentType]
+                    processed[f'data-{_attr_name(str(data_key)).lower()}'] = str(data_value)  # pyright: ignore[reportUnknownArgumentType]
             elif value is True:
-                processed[_attr_name(key)] = ''
+                processed[_attr_name(key)] = None
             elif value is not None and value is not False:
                 processed[_attr_name(key)] = str(value)
 
@@ -198,8 +199,8 @@ class DOM:
     # Content
 
     @property
-    def attr(self) -> dict[str, str]:
-        """Attributes of this element, changes are reflected in the tree."""
+    def attr(self) -> Attrs:
+        """Attributes of this element, changes are reflected in the tree, boolean attributes have the value `None`."""
         return self._node.attrs if isinstance(self._node, ElementNode) else {}
 
     def content(self) -> str:
@@ -261,14 +262,15 @@ class DOM:
     def val(self) -> FormValue:
         """Value of a form element (`button`, `input`, `option`, `select`, or `textarea`)."""
         tag, attrs = self.tag, self.attr
+        value = attrs.get('value')
         if tag == 'option':
-            return attrs.get('value', self.text())
+            return self.text() if value is None else value
         if tag == 'input' and attrs.get('type') in ('radio', 'checkbox'):
-            return attrs.get('value', 'on')
+            return 'on' if value is None else value
         if tag == 'textarea':
             return self.text()
         if tag != 'select':
-            return attrs.get('value')
+            return value
 
         values: list[str] = []
         for option in self.find('option:checked:not([disabled])'):
@@ -291,7 +293,7 @@ class DOM:
             _value(node).value += str(content)
             return self
         for child in list(self._parse(content).children):
-            node.append_child(child)
+            node.append_child(_unraw(child, node))
         return self
 
     def prepend(self, content: Content) -> 'DOM':
@@ -305,7 +307,7 @@ class DOM:
             _value(node).value = str(content) + _value(node).value
             return self
         for child in reversed(list(self._parse(content).children)):
-            node.insert_child(0, child)
+            node.insert_child(0, _unraw(child, node))
         return self
 
     def remove(self) -> None:
@@ -345,7 +347,7 @@ class DOM:
             return self
         self._add_sibling(wrapper, before=True)
         node.detach()
-        inner.append_child(node)
+        inner.append_child(_unraw(node, inner))
         return self
 
     def wrap_content(self, content: Content) -> 'DOM':
@@ -355,9 +357,9 @@ class DOM:
         inner = _innermost(wrapper)
         if inner is wrapper or not isinstance(node, ParentNode):
             return self
-        for child in reversed(list(node.children)):
+        for child in list(node.children):
             child.detach()
-            inner.insert_child(0, _unraw(child, inner))
+            inner.append_child(_unraw(child, inner))
         for child in list(wrapper.children):
             node.append_child(child)
         return self
@@ -380,7 +382,7 @@ class DOM:
             return
         index = parent.children.index(node) + (0 if before else 1)
         for offset, child in enumerate(list(content.children)):
-            parent.insert_child(index + offset, child)
+            parent.insert_child(index + offset, _unraw(child, parent))
 
     def _filter(self, selector: str | None, elements: list[ElementNode]) -> list['DOM']:
         doms = [self._wrap(element, self.xml) for element in elements]
