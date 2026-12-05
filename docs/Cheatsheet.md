@@ -203,12 +203,12 @@ ctx.res.status_code
 
 | Command | Description |
 |---|---|
-| `server` | Start application with web server |
-| `get` | Perform HTTP request |
-| `routes` | Show available routes |
-| `eval` | Run code against application |
-| `repl` | Start a REPL for application |
-| `version` | Show versions of available modules |
+| `python app.py server` | Start application with web server |
+| `python app.py get` | Perform HTTP request against application, and extract data with CSS selectors or JSON Pointers |
+| `python app.py routes` | Show available routes |
+| `python app.py eval` | Run code against application |
+| `python app.py repl` | Start a REPL for application |
+| `python app.py version` | Show versions of available modules |
 | `mojolicious create-lite-app` | Create a single file application |
 | `mojolicious create-full-app` | Create a well-structured application |
 | `mojolicious create-plugin` | Create a plugin |
