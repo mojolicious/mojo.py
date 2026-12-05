@@ -1,6 +1,7 @@
 """ASGI adapter."""
 
 import asyncio
+from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +14,9 @@ from mojolicious import (
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
 
-def asgi(app: App, scope: dict[str, Any], messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def asgi(app: App, scope: dict[str, Any], messages: list[dict[str, Any]]) -> list[MutableMapping[str, Any]]:
     """Call the application directly with ASGI messages and return everything it sent."""
-    sent: list[dict[str, Any]] = []
+    sent: list[MutableMapping[str, Any]] = []
     queue = list(messages)
 
     async def receive() -> dict[str, Any]:
@@ -24,7 +25,7 @@ def asgi(app: App, scope: dict[str, Any], messages: list[dict[str, Any]]) -> lis
         await asyncio.sleep(3600)
         return {}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: MutableMapping[str, Any]) -> None:
         sent.append(message)
 
     asyncio.run(app(scope, receive, send))

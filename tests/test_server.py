@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -133,7 +134,7 @@ class TestServer:
         try:
             wait_for(lambda: port_open(port))
 
-            async def request(**options: str) -> str:
+            async def request(**options: Any) -> str:
                 async with UserAgent(ca=str(CERT_DIR / 'ca.crt'), **options) as ua:
                     return await (await ua.get(f'https://localhost:{port}/')).text()
 

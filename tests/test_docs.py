@@ -226,6 +226,7 @@ class TestCookbook:
             assert t.run(notify('First')) == 'Sent to 1 subscribers'
             t.sse_ok().sse_text_is('First').sse_finish_ok()
             # The feed action gets cancelled when the client disconnects, and removes its queue
+            result = ''
             for _ in range(100):
                 if (result := t.run(notify('Second'))) == 'Sent to 0 subscribers':
                     break

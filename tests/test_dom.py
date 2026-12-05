@@ -448,7 +448,9 @@ class TestSelectorEdgeCases:
         dom.at('p').wrap('just text')
         dom.at('p').wrap_content('just text')
         assert str(dom) == '<p>Text</p>'
-        dom.at('p').append(DOM('<i>Clone</i>').at('i'))
+        clone = DOM('<i>Clone</i>').at('i')
+        assert clone is not None
+        dom.at('p').append(clone)
         dom.at('p').append_content(DOM('<b>Root</b>'))
         assert str(dom) == '<p>Text<b>Root</b></p><i>Clone</i>'
         removed = dom.at('i')

@@ -142,6 +142,7 @@ def test_extension_detection():
 def test_versioned_pattern():
     pattern = Pattern('/:test/v1.0', defaults={'action': 'index', 'ext': 'html'})
     result = pattern.match('/foo/v1.0', is_endpoint=True)
+    assert result is not None
     assert result == {'test': 'foo', 'action': 'index', 'ext': 'html'}
     assert pattern.render(result, is_endpoint=False) == '/foo/v1.0'
     assert pattern.render(result, is_endpoint=True) == '/foo/v1.0.html'
@@ -149,6 +150,7 @@ def test_versioned_pattern():
 
     pattern = Pattern('/:test/v1.0', defaults={'a': 'b', 'ext': 'html'}, constraints={'ext': ['gz']})
     result = pattern.match('/foo/v1.0.gz', is_endpoint=True)
+    assert result is not None
     assert result == {'test': 'foo', 'a': 'b', 'ext': 'gz'}
     assert pattern.render(result, is_endpoint=True) == '/foo/v1.0.gz'
     assert pattern.match('/foo/v2.0', is_endpoint=True) is None
@@ -198,6 +200,7 @@ def test_optional_extension_with_constraint():
 def test_unicode():
     pattern = Pattern('/<one>♥<two>')
     result = pattern.match('/i♥mojolicious', is_endpoint=False)
+    assert result is not None
     assert result == {'one': 'i', 'two': 'mojolicious'}
     assert pattern.render(result, is_endpoint=True) == '/i♥mojolicious'
 

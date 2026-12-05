@@ -3,7 +3,7 @@
 import hmac
 import re
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -150,7 +150,7 @@ class Validator:
 
         return validate
 
-    def validation(self, data: Mapping[str, list[Value]], csrf_token: str | None = None) -> 'Validation':
+    def validation(self, data: Mapping[str, Sequence[Value]], csrf_token: str | None = None) -> 'Validation':
         """Create a new form validation."""
         return Validation(self, data, csrf_token)
 
@@ -171,7 +171,9 @@ class Validation:
     >>> if v.has_error(): ...
     """
 
-    def __init__(self, validator: Validator, data: Mapping[str, list[Value]], csrf_token: str | None = None) -> None:
+    def __init__(
+        self, validator: Validator, data: Mapping[str, Sequence[Value]], csrf_token: str | None = None
+    ) -> None:
         self.csrf_token = csrf_token
         self.input = data
         self.output: dict[str, Value | list[Value]] = {}

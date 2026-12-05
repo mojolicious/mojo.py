@@ -57,7 +57,8 @@ of the community have voiced their opinions and the core team reviewed the chang
 requires three positive reviews from voting members of the core team.
 
 All code changes should emulate the style of the surrounding code, include tests that fail without them, and update
-relevant documentation.
+relevant documentation. The library is fully typed and checked with pyright in strict mode, tests are type checked
+too, but don't need annotations.
 
 While the Mojolicious distribution covers a wide range of features, we are rather conservative when
 it comes to adding new ones. So if your contribution is not a simple bug fix, it is **strongly recommended** that you
