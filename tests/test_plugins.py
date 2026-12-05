@@ -46,7 +46,7 @@ class TestConfig:
 
     def test_env_config(self, monkeypatch):
         monkeypatch.setenv('MYAPP_SECRETS', '["a", "b"]')
-        monkeypatch.setenv('MYAPP_NAME', 'mojo.py')
+        monkeypatch.setenv('MYAPP_NAME', 'Mojolicious')
         monkeypatch.setenv('MYAPP_DB__HOST', 'localhost')
         monkeypatch.setenv('MYAPP_DB__PORT', '5432')
         monkeypatch.setenv('MYAPP_', 'ignored')
@@ -55,7 +55,7 @@ class TestConfig:
         app = App(config={'db': {'user': 'sri'}, 'name': 'old'})
         assert app.plugin(env_config, prefix='MYAPP_') == {
             'db': {'user': 'sri', 'host': 'localhost', 'port': 5432},
-            'name': 'mojo.py',
+            'name': 'Mojolicious',
             'secrets': ['a', 'b'],
         }
 

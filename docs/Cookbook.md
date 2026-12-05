@@ -29,7 +29,7 @@ $ MOJO_MODE=production python app.py server -l http://*:8080 --workers 4
 ### ASGI Servers
 
 Every application is an ASGI application, so you can also use any ASGI server directly. uvicorn is already installed
-with mojo.py, other servers need to be installed separately.
+with Mojolicious, other servers need to be installed separately.
 
 ```
 $ uvicorn app:app --workers 4
@@ -47,7 +47,7 @@ gunicorn supports zero downtime restarts with the `HUP` signal.
 
 ```ini
 [Unit]
-Description=My mojo.py application
+Description=My Mojolicious application
 After=network.target
 
 [Service]
@@ -136,7 +136,7 @@ def powered_by(asgi_app):
     async def middleware(scope, receive, send):
         async def send_with_header(message):
             if message['type'] == 'http.response.start':
-                message['headers'] = [*message['headers'], (b'x-powered-by', b'mojo.py')]
+                message['headers'] = [*message['headers'], (b'x-powered-by', b'Mojolicious')]
             await send(message)
 
         await asgi_app(scope, receive, send_with_header)
@@ -266,7 +266,8 @@ async def run(app, args):
     print(app.secrets)
 ```
 
-They can also be added with a decorator, or registered by distributions with the `mojolicious.commands` entry point group.
+They can also be added with a decorator, or registered by distributions with the `mojolicious.commands` entry point
+group.
 
 ```python
 @app.cli.command('hello', description='Say hello')
@@ -326,7 +327,7 @@ async def index(ctx):
 ```
 
 The level defaults to `trace` in development mode and `info` otherwise, use the `MOJO_LOG_LEVEL` environment variable
-to change it. If you configure `logging` yourself, mojo.py will use your configuration.
+to change it. If you configure `logging` yourself, Mojolicious will use your configuration.
 
 ## Real-Time Web
 

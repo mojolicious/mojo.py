@@ -5,7 +5,7 @@ Starting a single file prototype from scratch and growing it into a well-structu
 
 ## Concepts
 
-Essentials every mojo.py developer should know.
+Essentials every Mojolicious developer should know.
 
 ### Model View Controller
 
@@ -19,7 +19,7 @@ Input -> | Controller | -> | Model | -> | View | -> Output
 ```
 
 A slightly modified version of the pattern moving some application logic into the controller is the foundation of
-pretty much every web framework these days, including mojo.py.
+pretty much every web framework these days, including Mojolicious.
 
 ```
             +----------------+     +-------+
@@ -33,7 +33,7 @@ Response <- |                | <-> | View  |
 
 The controller receives a request from a user, passes incoming data to the model and retrieves data from it, which
 then gets turned into an actual response by the view. But note that this pattern is just a guideline that most of the
-time results in cleaner more maintainable code, not a rule that should be followed at all costs. In mojo.py,
+time results in cleaner more maintainable code, not a rule that should be followed at all costs. In Mojolicious,
 controllers are modules with action functions, views are Jinja templates, and models are whatever you want them to be.
 
 ### REpresentational State Transfer
@@ -110,7 +110,7 @@ web server in the form of cookies.
 Set-Cookie: mojolicious=base64(json(session))--hmac-sha256(base64(json(session)))
 ```
 
-In mojo.py however we are taking this concept one step further by storing everything JSON serialized and Base64
+In Mojolicious however we are taking this concept one step further by storing everything JSON serialized and Base64
 encoded in HMAC-SHA256 signed cookies, which is more compatible with the REST philosophy and reduces infrastructure
 requirements. With `app.session.encrypted = True` the cookies are encrypted with AES-GCM instead, which requires the
 `mojolicious[encrypted]` extra.
@@ -124,7 +124,7 @@ breaking old code.
 
 ## Prototype
 
-Single file prototypes are a great way to try out a new idea as quickly as possible, and mojo.py makes them just as
+Single file prototypes are a great way to try out a new idea as quickly as possible, and Mojolicious makes them just as
 powerful as well-structured applications.
 
 ### Differences
@@ -235,8 +235,8 @@ Hello World!
 
 ### Model
 
-In mojo.py we consider web applications simple frontends for existing business logic. That means mojo.py is by design
-entirely model layer agnostic, and you just use whatever Python modules you like most.
+In Mojolicious we consider web applications simple frontends for existing business logic. That means Mojolicious is by
+design entirely model layer agnostic, and you just use whatever Python modules you like most.
 
 ```
 $ mkdir models
@@ -290,7 +290,7 @@ The method `ctx.params()` is used to access query parameters and `POST` paramete
 
 ### Testing
 
-In mojo.py we take testing very seriously and try to make it a pleasant experience. The test user-agent starts your
+In Mojolicious we take testing very seriously and try to make it a pleasant experience. The test user-agent starts your
 application with a real web server, and has many fun state-of-the-art features such as CSS selectors.
 
 ```
@@ -368,7 +368,7 @@ Welcome sebastian.
 
 ### State Keeping
 
-Sessions in mojo.py pretty much just work out of the box once you start using `ctx.session`, there is no setup
+Sessions in Mojolicious pretty much just work out of the box once you start using `ctx.session`, there is no setup
 required, but we suggest setting a more secure passphrase with `app.secrets`.
 
 ```python
@@ -516,8 +516,8 @@ great detail.
 
 ## Well-Structured Application
 
-Due to the flexibility of mojo.py there are many variations of the actual growing process, but this should give you a
-good overview of the possibilities.
+Due to the flexibility of Mojolicious there are many variations of the actual growing process, but this should give you
+a good overview of the possibilities.
 
 ### Views
 

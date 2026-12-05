@@ -1,4 +1,4 @@
-"""Small utilities shared across mojo.py."""
+"""Small utilities shared across Mojolicious."""
 
 import inspect
 import re

@@ -185,7 +185,7 @@ class TestTestUserAgent:
         @app.get('/json')
         async def json_data(ctx):
             ctx.session['user'] = 'sri'
-            await ctx.render(json={'name': 'mojo.py', 'list': [1, 2]})
+            await ctx.render(json={'name': 'Mojolicious', 'list': [1, 2]})
 
         @app.websocket('/ws')
         async def ws(ctx):
@@ -201,7 +201,7 @@ class TestTestUserAgent:
             t.get_ok('/').status_isnt(404).type_isnt('text/plain').type_unlike(r'json').header_unlike('X-Foo', 'x')
             t.element_count_is('p', 2).element_count_is('div', 0).text_isnt('p', 'Two')
             t.attr_isnt('a', 'href', '/y').attr_like('a', 'href', r'^/').attr_unlike('a', 'href', r'y')
-            t.get_ok('/json').json_hasnt('/missing').json_like(r'mojo', '/name').json_unlike(r'^\d+$', '/name')
+            t.get_ok('/json').json_hasnt('/missing').json_like(r'Mojo', '/name').json_unlike(r'^\d+$', '/name')
             t.get_ok('/user').body_is('sri')
             t.reset_session().get_ok('/user').body_is('none')
             t.websocket_ok('/ws').send_ok('hi').message_ok().message_isnt('ho').message_unlike(r'^ho')

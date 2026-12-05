@@ -1,7 +1,7 @@
 
 # Rendering
 
-Generating content with the mojo.py renderer.
+Generating content with the Mojolicious renderer.
 
 ## Concepts
 
@@ -68,7 +68,7 @@ one. Everything starting with `views/` in your application home directory is a v
 
 ```python
 await ctx.render(view='foo/bar')
-await ctx.render(view='foo/bar', status=404, name='mojo.py')
+await ctx.render(view='foo/bar', status=404, name='Mojolicious')
 ```
 
 If an action does not render anything, the view for `controller/action` is rendered automatically. Everything before
@@ -143,7 +143,7 @@ Extra keyword arguments to `render()` are merged into the stash.
 
 ```python
 ctx.stash['description'] = 'web framework'
-await ctx.render(inline='{{ name }} is a {{ description }}.', name='mojo.py')
+await ctx.render(inline='{{ name }} is a {{ description }}.', name='Mojolicious')
 ```
 
 ### Static Files
@@ -194,9 +194,9 @@ every time they are rebuilt with a different checksum.
 ```
 
 In `development` mode all assets are served with a `Cache-Control: no-cache` header, so browsers always see the latest
-version. mojo.py has no special support for frontend frameworks, the `public/assets` directory is simply reserved for
-assets created by bundlers like [Vite](https://vite.dev) ahead of time. A Vite configuration (`vite.config.js`) could
-look like this.
+version. Mojolicious has no special support for frontend frameworks, the `public/assets` directory is simply reserved
+for assets created by bundlers like [Vite](https://vite.dev) ahead of time. A Vite configuration (`vite.config.js`)
+could look like this.
 
 ```js
 import {fileURLToPath} from 'node:url';
@@ -204,7 +204,7 @@ import {fileURLToPath} from 'node:url';
 const isDev = process.env.MOJO_MODE === 'development';
 
 export default {
-  // mojo.py already serves the "public" directory
+  // Mojolicious already serves the "public" directory
   publicDir: false,
   build: {
     outDir: fileURLToPath(new URL('public/assets', import.meta.url)),

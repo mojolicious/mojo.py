@@ -1,8 +1,8 @@
-"""Sphinx configuration for the mojo.py documentation."""
+"""Sphinx configuration for the Mojolicious documentation."""
 
 from mojolicious.version import __version__
 
-project = 'mojolicious'
+project = 'Mojolicious'
 author = 'Sebastian Riedel'
 copyright = '2026, Sebastian Riedel'
 release = __version__
@@ -30,7 +30,7 @@ intersphinx_mapping = {
 }
 
 html_theme = 'furo'
-html_title = f'mojolicious {release}'
+html_title = f'Mojolicious {release}'
 html_static_path = ['images']
 html_favicon = '../src/mojolicious/resources/public/mojo/favicon.ico'
 html_theme_options = {

@@ -1,4 +1,4 @@
-"""Pytest integration, registered automatically when mojo.py is installed."""
+"""Pytest integration, registered automatically when Mojolicious is installed."""
 
 import pytest
 

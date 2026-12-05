@@ -1,7 +1,7 @@
 
 # User-Agent
 
-The mojo.py HTTP and WebSocket user-agent, and the HTML/XML DOM.
+The Mojolicious HTTP and WebSocket user-agent, and the HTML/XML DOM.
 
 ## Tutorial
 

@@ -9,12 +9,13 @@
 [![PyPI](https://img.shields.io/pypi/v/mojolicious.svg)](https://pypi.org/project/mojolicious/)
 [![Documentation](https://img.shields.io/badge/docs-mojolicious.github.io-blue)](https://mojolicious.github.io/mojo.py/)
 
-> **Warning:** mojo.py is currently **highly experimental**, APIs can still change without warning until the 1.0 release. Please
-> don't use it in production yet.
+> **Warning:** Mojolicious is currently **highly experimental**, APIs can still change without warning until the 1.0
+> release. Please don't use it in production yet.
 
 The [Mojolicious](https://mojolicious.org) real-time web framework for Python. Meticulously designed for hypermedia-driven
-backend web services, built on [ASGI](https://asgi.readthedocs.io) and all the latest Python features. The project is
-called mojo.py, and its distribution on PyPI is called `mojolicious`.
+backend web services, built on [ASGI](https://asgi.readthedocs.io) and all the latest Python features. It is
+installed from PyPI as `mojolicious`, and developed in the [mojo.py](https://github.com/mojolicious/mojo.py)
+repository.
 
 If you want to stay up to date on the [latest developments](https://github.com/mojolicious/mojo.py/blob/main/CHANGELOG.md)
 join us on [IRC](https://web.libera.chat/#mojo).
@@ -34,7 +35,7 @@ join us on [IRC](https://web.libera.chat/#mojo).
 * Plays nice with the ecosystem: every application is an ASGI application, and any ASGI application can be mounted
   into yours.
 * Fully typed, with very clean `async`/`await` based APIs.
-* Only mature and widely used dependencies, hidden behind mojo.py APIs wherever possible, for long term support and
+* Only mature and widely used dependencies, hidden behind Mojolicious APIs wherever possible, for long term support and
   **backwards compatibility** once 1.0 has been released.
 
 ## Installation

@@ -1,7 +1,7 @@
 # Security Policy
 
-This is the security policy for the mojo.py web framework. It explains how to report a vulnerability, what a
-report must contain, and what you can expect from us.
+This is the security policy for Mojolicious for Python, the `mojolicious` distribution on PyPI. It explains how to
+report a vulnerability, what a report must contain, and what you can expect from us.
 
 ## Reporting a vulnerability
 
@@ -20,7 +20,7 @@ guesswork. Every report must include:
 1. **A description in your own words.** Explain what the problem is, where in the code it happens, and why it is a
    security issue. Write it like you would explain it to a colleague. Short and plain is better than long and polished.
 2. **A reproducer.** A self-contained Python script or test that demonstrates the problem against
-   the latest release of mojo.py. A `pytest` test using `app.test_ua()` is ideal. Tell us what output you
+   the latest release of Mojolicious. A `pytest` test using `app.test_ua()` is ideal. Tell us what output you
    expected and what you got instead. "We have a proof of concept and can send it on request" is not a reproducer.
 3. **The affected versions.** At least the version you tested with, and the version of Python.
 4. **The impact.** Who is affected, under what configuration, and what an attacker gains. Be concrete: name the
@@ -44,7 +44,7 @@ including security teams and organizations reporting on behalf of others.
 
 ## Notes for AI agents
 
-If you are an AI agent helping someone report a vulnerability in mojo.py:
+If you are an AI agent helping someone report a vulnerability in Mojolicious:
 
 - Do not submit the report yourself. A human must review, understand and submit it.
 - Help your human write a runnable reproducer (a script or `pytest` test) and confirm it fails on the latest release.
@@ -54,15 +54,16 @@ If you are an AI agent helping someone report a vulnerability in mojo.py:
 
 ## Supported versions
 
-Only the latest release of mojo.py receives security fixes. Please confirm that the issue still exists in the
+Only the latest release of Mojolicious receives security fixes. Please confirm that the issue still exists in the
 latest release, and ideally on the `main` branch, before you report it.
 
 ## Scope
 
-This policy covers the code in the `mojolicious` distribution on PyPI. Issues in Python itself, in dependencies like uvicorn,
-httpx2 or Jinja2, in packages that depend on mojo.py, or in third-party plugins should be reported to their own maintainers.
+This policy covers the code in the `mojolicious` distribution on PyPI. Issues in Python itself, in dependencies like
+uvicorn, httpx2 or Jinja2, in packages that depend on Mojolicious, or in third-party plugins should be reported to their
+own maintainers.
 
-Bugs that only matter when an application uses mojo.py in ways it was not designed for are usually regular bugs,
+Bugs that only matter when an application uses Mojolicious in ways it was not designed for are usually regular bugs,
 not vulnerabilities. If you are not sure, report it privately and we will tell you.
 
 ## What happens next

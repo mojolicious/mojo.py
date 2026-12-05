@@ -1,4 +1,4 @@
-"""mojo.py, the real-time web framework."""
+"""Mojolicious, the real-time web framework."""
 
 from markupsafe import Markup
 

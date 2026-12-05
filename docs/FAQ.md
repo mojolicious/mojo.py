@@ -3,18 +3,19 @@
 
 ## What about backwards compatibility?
 
-mojo.py is currently highly experimental, and until the 1.0 release APIs can still change without warning.
+Mojolicious is currently highly experimental, and until the 1.0 release APIs can still change without warning.
 
-From 1.0 onward, applications should keep working for a decade, just like many Mojolicious applications have. Features will then only be removed after a deprecation period of at least 12 months, during which they issue
-`DeprecationWarning` warnings, and all breaking changes are listed in the changelog. mojo.py supports CPython 3.12 and
-newer, and support for a Python version is only dropped after it has reached its end of life.
+From 1.0 onward, applications should keep working for a decade, just like many Perl Mojolicious applications have.
+Features will then only be removed after a deprecation period of at least 12 months, during which they issue
+`DeprecationWarning` warnings, and all breaking changes are listed in the changelog. Mojolicious supports CPython 3.12
+and newer, and support for a Python version is only dropped after it has reached its end of life.
 
 ## Why are the dependencies hidden?
 
-All dependencies are wrapped by mojo.py classes, your application only ever sees mojo.py APIs. That way a dependency
-can be replaced at any time without breaking your application. The deliberate exceptions are ASGI (the interface to
-the rest of the ecosystem), Jinja2 template syntax and its environment for customizations, and `markupsafe.Markup`,
-which are all stable standards.
+All dependencies are wrapped by Mojolicious classes, your application only ever sees Mojolicious APIs. That way a
+dependency can be replaced at any time without breaking your application. The deliberate exceptions are ASGI (the
+interface to the rest of the ecosystem), Jinja2 template syntax and its environment for customizations, and
+`markupsafe.Markup`, which are all stable standards.
 
 | Dependency | Used for |
 |---|---|
@@ -45,9 +46,9 @@ async def secret(ctx: MyContext):
 
 ## Why do actions need to be async?
 
-Actions can also be normal functions, but most context methods, like `ctx.render()`, are coroutines. mojo.py is
+Actions can also be normal functions, but most context methods, like `ctx.render()`, are coroutines. Mojolicious is
 async all the way down, so blocking code should be moved to threads with `asyncio.to_thread()`.
 
-## Can I use mojo.py with my favorite ASGI server?
+## Can I use Mojolicious with my favorite ASGI server?
 
 Yes, every application is an ASGI application with support for HTTP, WebSockets, and lifespan events.

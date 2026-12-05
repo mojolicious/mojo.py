@@ -23,7 +23,6 @@ from mojolicious.hooks import Hooks
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET
 from mojolicious.user_agent.response import UserAgentError, UserAgentResponse
-from mojolicious.version import __version__
 from mojolicious.websocket import WebSocket
 
 type FileUpload = Path | tuple[str, bytes] | tuple[str, bytes, str]
@@ -78,7 +77,7 @@ class UserAgent:
         key: str | None = None,
         max_redirects: int = 0,
         max_response_size: int | None = 2 * 1024 * 1024 * 1024,
-        name: str = f'mojo.py/{__version__}',
+        name: str = 'Mojolicious (Python)',
         proxy: str | None = None,
         timeout: float | None = 60.0,
         uds: str | None = None,

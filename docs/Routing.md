@@ -1,7 +1,7 @@
 
 # Routing
 
-This document contains a simple and fun introduction to the mojo.py router and its underlying concepts.
+This document contains a simple and fun introduction to the Mojolicious router and its underlying concepts.
 
 ## Concepts
 
@@ -44,7 +44,7 @@ Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
 ### Routes
 
 Routes have been designed from the ground up to represent paths with placeholders. Extracted placeholder values are
-stored in the stash, which is the center of every mojo.py application.
+stored in the stash, which is the center of every Mojolicious application.
 
 ```
 /user/admin/23 -> /user/:role/:id -> {'role': 'admin', 'id': '23'}
@@ -159,7 +159,7 @@ Application wide defaults can be set with `app.defaults`. Once dispatched, the w
 any time.
 
 ```python
-@app.get('/bye').to(name='mojo.py')
+@app.get('/bye').to(name='Mojolicious')
 async def bye(ctx):
     await ctx.render(text=f'Bye from {ctx.stash["name"]}.')
 ```
@@ -496,7 +496,7 @@ async def catch_all(ctx):
 
 ### Mount
 
-Any ASGI application can be mounted into your application, including other mojo.py applications, FastAPI, or Django.
+Any ASGI application can be mounted into your application, including other Mojolicious applications, FastAPI, or Django.
 
 ```python
 from mojolicious.plugins import mount

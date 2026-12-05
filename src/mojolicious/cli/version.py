@@ -16,7 +16,7 @@ _DEPENDENCIES = ('httpx2', 'jinja2', 'jsonschema', 'markupsafe', 'python-multipa
 
 async def run(app: 'App', args: list[str]) -> None:
     """Print versions."""
-    print(f'CORE\n  Python ({platform.python_version()}, {platform.system()})\n  mojo.py ({__version__})\n')
+    print(f'CORE\n  Python ({platform.python_version()}, {platform.system()})\n  Mojolicious ({__version__})\n')
     print('DEPENDENCIES')
     for name in _DEPENDENCIES:
         try:

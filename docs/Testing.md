@@ -1,7 +1,7 @@
 
 # Testing
 
-An introduction to testing mojo.py applications with [pytest](https://pytest.org).
+An introduction to testing Mojolicious applications with [pytest](https://pytest.org).
 
 ## Concepts
 
@@ -14,7 +14,7 @@ and Server-Sent Events.
 ### Chained Assertions
 
 All methods of the test user-agent return the test user-agent itself, so requests and assertions can be chained. Every
-assertion is a plain `assert` statement, and the pytest plugin of mojo.py makes sure failures come with detailed
+assertion is a plain `assert` statement, and the pytest plugin of Mojolicious makes sure failures come with detailed
 messages.
 
 ```python

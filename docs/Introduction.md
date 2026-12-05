@@ -1,14 +1,14 @@
 
 # Introduction
 
-A quick example-driven introduction to the wonders of [mojo.py](README.md), most of what you'll learn here also applies
-to full well-structured applications.
+A quick example-driven introduction to the wonders of [Mojolicious](README.md), most of what you'll learn here also
+applies to full well-structured applications.
 
 ## Two Variants
 
-There are two variants of mojo.py applications, both share the same features. Single file prototypes, like the ones in
-this guide, and well-structured applications with controllers, models, views, and tests. The
-[Growing](Growing.md) guide shows how to turn one into the other.
+There are two variants of Mojolicious applications, both share the same features. Single file prototypes, like the ones
+in this guide, and well-structured applications with controllers, models, views, and tests. The [Growing](Growing.md)
+guide shows how to turn one into the other.
 
 ```python
 from mojolicious import App
@@ -789,7 +789,7 @@ ECHO = """
     <script>
       const ws = new WebSocket('{{ url_for('json_echo') }}');
       ws.onmessage = event => { document.body.innerHTML += JSON.parse(event.data).msg };
-      ws.onopen = event => { ws.send(JSON.stringify({msg: 'I ♥ mojo.py!'})) };
+      ws.onopen = event => { ws.send(JSON.stringify({msg: 'I ♥ Mojolicious!'})) };
     </script>
   </head>
 </html>

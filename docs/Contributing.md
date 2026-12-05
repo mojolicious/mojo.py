@@ -1,14 +1,14 @@
 
 # Contributing
 
-There are many ways to contribute to mojo.py, this guide will show you a few of them.
+There are many ways to contribute to Mojolicious, this guide will show you a few of them.
 
 ## Reporting Bugs
 
 We use the [GitHub issue tracker](https://github.com/mojolicious/mojo.py/issues), so you'll need to create a (free)
 GitHub account to be able to submit issues, comments and pull requests.
 
-First of all, make sure you are using the latest version of mojo.py, it is quite likely that your
+First of all, make sure you are using the latest version of Mojolicious, it is quite likely that your
 bug has already been fixed. If that doesn't help, take a look at the list of currently open issues, perhaps it has
 already been reported by someone else and you can just add a comment confirming it.
 
@@ -40,9 +40,9 @@ your approval or to point out flaws that need to be addressed.
 
 ## Contributing Documentation
 
-One of the easiest ways to contribute to mojo.py is through documentation improvements.
+One of the easiest ways to contribute to Mojolicious is through documentation improvements.
 
-Pull requests with additions or changes to the documentation included in the mojo.py distribution
+Pull requests with additions or changes to the documentation included in the Mojolicious distribution
 follow the same rules as code contributions. Please don't send pull requests for overly simplistic changes, such as the
 addition of a comma or semicolon.
 
@@ -59,7 +59,7 @@ requires three positive reviews from voting members of the core team.
 All code changes should emulate the style of the surrounding code, include tests that fail without them, and update
 relevant documentation.
 
-While the mojo.py distribution covers a wide range of features, we are rather conservative when
+While the Mojolicious distribution covers a wide range of features, we are rather conservative when
 it comes to adding new ones. So if your contribution is not a simple bug fix, it is **strongly recommended** that you
 discuss it in advance in the [Forum](https://github.com/mojolicious/mojo.py/discussions), or the official
 [IRC](https://web.libera.chat/#mojo) channel, to avoid unnecessary work and to increase its chances of
@@ -79,11 +79,11 @@ $ uv run --group docs sphinx-build -W -b html docs docs/_build/html
 
 From 1.0 onward all public APIs are covered by our [compatibility promise](FAQ.md), so changes that might break
 existing applications need a deprecation period. New dependencies are only added when the standard library cannot do
-the job just as well, and they always have to be hidden behind mojo.py APIs.
+the job just as well, and they always have to be hidden behind Mojolicious APIs.
 
 ## Code of Conduct
 
-Like the technical community as a whole, the mojo.py team and community is made up of a mixture
+Like the technical community as a whole, the Mojolicious team and community is made up of a mixture
 of professionals and volunteers from all over the world, working on every aspect of the mission - including mentorship,
 teaching, and connecting people.
 
@@ -94,7 +94,7 @@ seeking help and guidance.
 This isn't an exhaustive list of things that you can't do. Rather, take it in the spirit in which it’s intended - a
 guide to make it easier to enrich all of us and the technical communities in which we participate.
 
-This code of conduct applies to all spaces managed by the mojo.py project. This includes IRC,
+This code of conduct applies to all spaces managed by the Mojolicious project. This includes IRC,
 GitHub discussions, the issue tracker, and any other forums created by the project team which the community uses for
 communication. In addition, violations of this code outside these spaces may affect a person's ability to participate
 within them.
@@ -122,8 +122,8 @@ If you believe someone is violating the code of conduct, we ask that you report 
   Not all of us will agree all the time, but disagreement is no excuse for poor behavior and poor manners. We might all
   experience some frustration now and then, but we cannot allow that frustration to turn into a personal attack. It’s
   important to remember that a community where people feel uncomfortable or threatened is not a productive one. Members
-  of the mojo.py community should be respectful when dealing with other members as well as with
-  people outside the mojo.py community.
+  of the Mojolicious community should be respectful when dealing with other members as well as with
+  people outside the Mojolicious community.
 
 * **Be careful in the words that you choose.**
 
@@ -150,17 +150,12 @@ If you believe someone is violating the code of conduct, we ask that you report 
 
 * **When we disagree, try to understand why.**
 
-  Disagreements, both social and technical, happen all the time and mojo.py is no exception. It
-  is important that we resolve disagreements and differing views constructively. Remember that we’re different. The
-  strength of mojo.py comes from its varied community, people from a wide range of backgrounds.
-  Different people have different perspectives on issues. Being unable to understand why someone holds a viewpoint
-  doesn’t mean that they’re wrong. Don’t forget that it is human to err and blaming each other doesn’t get us anywhere.
-  Instead, focus on helping to resolve issues and learning from mistakes.
-
-## More
-
-A lot more documentation and examples by many different authors can be found in the
-[mojo.py wiki](https://github.com/mojolicious/mojo.py/wiki).
+  Disagreements, both social and technical, happen all the time and Mojolicious is no exception. It is important that we
+  resolve disagreements and differing views constructively. Remember that we’re different. The strength of Mojolicious
+  comes from its varied community, people from a wide range of backgrounds. Different people have different perspectives
+  on issues. Being unable to understand why someone holds a viewpoint doesn’t mean that they’re wrong. Don’t forget that
+  it is human to err and blaming each other doesn’t get us anywhere. Instead, focus on helping to resolve issues and
+  learning from mistakes.
 
 ## Support
 

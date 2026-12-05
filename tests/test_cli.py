@@ -100,7 +100,7 @@ def test_get_unknown_extractor(app, capsys):
 def test_version(app, capsys):
     app.start('version')
     output = capsys.readouterr().out
-    assert 'mojo.py' in output
+    assert 'Mojolicious' in output
     assert 'uvicorn' in output
 
 
@@ -183,6 +183,6 @@ def test_mojolicious_get(app, capsys, monkeypatch):
 
 def test_mojolicious_command(capsys):
     main(['version'])
-    assert capsys.readouterr().out.startswith('mojo.py ')
+    assert capsys.readouterr().out.startswith('Mojolicious ')
     main([])
     assert 'create-full-app' in capsys.readouterr().out

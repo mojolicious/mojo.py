@@ -1,7 +1,7 @@
 
 # Cheatsheet
 
-A quick overview of the most important mojo.py classes, helpers, and hooks.
+A quick overview of the most important Mojolicious classes, helpers, and hooks.
 
 ## Classes
 

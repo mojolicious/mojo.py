@@ -1,9 +1,9 @@
 ---
 name: Bug report
-about: Report a reproducible problem with mojo.py
+about: Report a reproducible problem with Mojolicious
 ---
 
-* mojo.py version:
+* Mojolicious version:
 * Python version:
 * Operating system:
 

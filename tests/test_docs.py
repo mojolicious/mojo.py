@@ -143,7 +143,7 @@ class TestRouting:
 
     def test_examples(self, t):
         t.get_ok('/welcome').body_is('Hello there.')
-        t.get_ok('/bye').body_is('Bye from mojo.py.')
+        t.get_ok('/bye').body_is('Bye from Mojolicious.')
         t.get_ok('/user/bender').body_is('Hello bender')
         t.get_ok('/user/23').body_like(r'^/user/23 http://127\.0\.0\.1:\d+/user/24 /user/23\?page=2$')
         t.websocket_ok('/echo').send_ok('hi').message_ok().message_is('hi').close_ok()

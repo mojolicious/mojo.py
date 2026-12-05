@@ -29,7 +29,7 @@ async def title(ctx):
 
 
 INDEX = """
-<h1>Welcome to the mojo.py real-time web framework!</h1>
+<h1>Welcome to the Mojolicious real-time web framework!</h1>
 <script>
   const ws = new WebSocket('{{ url_for('title') }}');
   ws.onmessage = event => { document.body.innerHTML += `<p>${event.data}</p>`; };
@@ -64,7 +64,7 @@ app.start()
     'controllers/__init__.py': '',
     'controllers/example.py': '''async def welcome(ctx):
     """Render view "example/welcome.html.jinja" with layout "default"."""
-    await ctx.render(msg='Welcome to the mojo.py real-time web framework!')
+    await ctx.render(msg='Welcome to the Mojolicious real-time web framework!')
 ''',
     'models/__init__.py': '',
     'views/layouts/default.html.jinja': """<!DOCTYPE html>
@@ -87,10 +87,10 @@ app.start()
     'public/index.html': """<!DOCTYPE html>
 <html>
   <head>
-    <title>Welcome to the mojo.py real-time web framework!</title>
+    <title>Welcome to the Mojolicious real-time web framework!</title>
   </head>
   <body>
-    <h2>Welcome to the mojo.py real-time web framework!</h2>
+    <h2>Welcome to the Mojolicious real-time web framework!</h2>
     This is the static document "public/index.html", <a href="/">click here</a> to get back to the start.
   </body>
 </html>
@@ -125,7 +125,7 @@ pythonpath = ["."]
 }
 
 PLUGIN = {
-    'src/{module}/__init__.py': '''"""A mojo.py plugin."""
+    'src/{module}/__init__.py': '''"""A Mojolicious plugin."""
 
 from mojolicious import App
 
@@ -155,7 +155,7 @@ def test_greeting():
 """,
     'README.md': """# {name}
 
-A plugin for the [mojo.py](https://github.com/mojolicious) web framework.
+A plugin for the [Mojolicious](https://github.com/mojolicious) web framework.
 
 ```python
 from {module} import {module}
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
 
         return asyncio.run(get.run(None, argv[1:]))
 
-    parser = argparse.ArgumentParser(prog='mojolicious', description='The mojo.py real-time web framework')
+    parser = argparse.ArgumentParser(prog='mojolicious', description='The Mojolicious real-time web framework')
     commands = parser.add_subparsers(dest='command', metavar='COMMAND')
     lite = commands.add_parser('create-lite-app', help='Create a single file application')
     lite.add_argument('name', nargs='?', default='app.py', help='File name, defaults to "app.py"')
@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> None:
     plugin = commands.add_parser('create-plugin', help='Create a plugin in a new directory')
     plugin.add_argument('name', nargs='?', default='mojolicious-plugin-myplugin', help='Distribution name')
     commands.add_parser('get', help='Perform HTTP request', add_help=False)
-    commands.add_parser('version', help='Show the version of mojo.py')
+    commands.add_parser('version', help='Show the version of Mojolicious')
     options = parser.parse_args(argv)
 
     match options.command:
@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> None:
             for path, template in PLUGIN.items():
                 _create_file(Path(options.name) / path.format(**values), template.format(**values))
         case 'version':
-            print(f'mojo.py {__version__}')
+            print(f'Mojolicious {__version__}')
         case _:
             parser.print_help()
 

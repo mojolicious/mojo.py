@@ -36,7 +36,7 @@ TEMPLATE = """<!DOCTYPE html>
 <html>
   <head><title>{{ title }}</title>{{ tags.favicon() }}</head>
   <body>
-    <h1>{{ tags.link_to('hello', 'Say hello', values={'name': 'mojo.py'}) }}</h1>
+    <h1>{{ tags.link_to('hello', 'Say hello', values={'name': 'Mojolicious'}) }}</h1>
     <script>
       const ws = new WebSocket('{{ url_for('echo') }}');
       ws.onmessage = event => document.body.insertAdjacentHTML('beforeend', `<p>${event.data}</p>`);

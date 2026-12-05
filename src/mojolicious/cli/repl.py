@@ -12,5 +12,5 @@ description = 'Start a REPL for application'
 
 async def run(app: 'App', args: list[str]) -> None:
     """Start an interactive console with `app` in scope."""
-    banner = 'Welcome to the mojo.py REPL, the application is available as "app".'
+    banner = 'Welcome to the Mojolicious REPL, the application is available as "app".'
     await asyncio.to_thread(code.interact, banner=banner, local={'app': app}, exitmsg='')

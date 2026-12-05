@@ -50,7 +50,7 @@ class TestRenderer:
         async def multi(ctx):
             fmt = ctx.req.query.get('format')
             engine = ctx.req.query.get('engine')
-            await ctx.render(view='multi', format=fmt, engine=engine, name='mojo.py', maybe=True)
+            await ctx.render(view='multi', format=fmt, engine=engine, name='Mojolicious', maybe=True)
 
         @app.get('/custom')
         async def custom(ctx):
@@ -69,8 +69,8 @@ class TestRenderer:
             assert await ctx.render(text='again') is False
 
         with app.test_ua() as t:
-            t.get_ok('/multi?format=txt').body_is('Text mojo.py').type_is('text/plain; charset=utf-8')
-            t.get_ok('/multi?format=html&engine=jinja').body_is('HTML mojo.py')
+            t.get_ok('/multi?format=txt').body_is('Text Mojolicious').type_is('text/plain; charset=utf-8')
+            t.get_ok('/multi?format=html&engine=jinja').body_is('HTML Mojolicious')
             t.get_ok('/multi?engine=nothing').status_is(404)
             t.get_ok('/custom').body_is('Custom engine None')
             t.get_ok('/yaml').body_is('hello: world\n').type_is('text/yaml; charset=utf-8')

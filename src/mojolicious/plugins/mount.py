@@ -36,9 +36,9 @@ class Mount:
 
 
 def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None = None) -> Mount:
-    """Mount any ASGI application under a path prefix, including other mojo.py applications.
+    """Mount any ASGI application under a path prefix, including other Mojolicious applications.
 
-    Mounted mojo.py applications share secrets with the parent and are started and stopped together with it.
+    Mounted Mojolicious applications share secrets with the parent and are started and stopped together with it.
 
     >>> app.plugin(mount, app=blog, path='/blog')
     >>> app.plugin(mount, app=fastapi_app, path='/api', host=r'^api\\.example\\.com$')
