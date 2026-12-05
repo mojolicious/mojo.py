@@ -36,6 +36,7 @@ class UserAgentResponse(Body):
 
     async def close(self) -> None:
         """Close the response without reading the rest of the body."""
+        await super().close()
         await self._response.aclose()
 
     @property

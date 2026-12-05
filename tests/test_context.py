@@ -5,9 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-)
+from mojolicious import App
 from mojolicious.renderer import UNSET
 
 HOME = Path(__file__).parent / 'support' / 'full_app'

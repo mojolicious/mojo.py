@@ -53,7 +53,7 @@ mojolicious = "mojolicious.__main__:main"
 mojolicious = "mojolicious.pytest_plugin"
 
 [dependency-groups]
-dev = ["coverage>=7.6", "cryptography>=42", "pyright>=1.1.400", "pytest>=8", "ruff>=0.8"]
+dev = ["coverage>=7.6", "cryptography>=42", "pyright>=1.1.400", "pytest>=9", "ruff>=0.8"]
 docs = ["furo>=2024.8", "myst-parser>=4.0", "sphinx>=8.0", "sphinx-copybutton>=0.5"]
 
 [build-system]
@@ -67,9 +67,13 @@ path = "src/mojolicious/version.py"
 include = ["src", "tests", "docs", "examples", "CHANGELOG.md", "README.md", "LICENSE"]
 exclude = ["docs/_build"]
 
-[tool.pytest.ini_options]
+[tool.pytest]
+minversion = "9.0"
 testpaths = ["tests"]
-addopts = "-p no:cacheprovider"
+addopts = ["-ra", "-p", "no:cacheprovider"]
+strict = true
+# Warnings like unclosed resources are bugs
+filterwarnings = ["error"]
 
 [tool.ruff]
 line-length = 120

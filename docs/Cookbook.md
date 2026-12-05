@@ -329,6 +329,43 @@ async def index(ctx):
 The level defaults to `trace` in development mode and `info` otherwise, use the `MOJO_LOG_LEVEL` environment variable
 to change it. If you configure `logging` yourself, Mojolicious will use your configuration.
 
+### Debugging
+
+Seeing what actually goes over the wire is often the fastest way to find a problem. Set the `MOJO_SERVER_DEBUG`
+environment variable, and everything the web server receives and sends will be shown on `STDERR`, including
+WebSocket frames. Control characters are escaped, so `\x0d` is the carriage return of the HTTP line endings.
+
+```
+$ MOJO_SERVER_DEBUG=1 python app.py server
+Web application available at http://127.0.0.1:3000/
+-- Server <<< Client (127.0.0.1:53273)
+GET / HTTP/1.1\x0d
+Host: 127.0.0.1:3000\x0d
+User-Agent: curl/8.7.1\x0d
+Accept: */*\x0d
+\x0d
+
+-- Server >>> Client (127.0.0.1:53273)
+HTTP/1.1 200 OK\x0d
+date: Sat, 05 Dec 2026 00:53:28 GMT\x0d
+server: uvicorn\x0d
+content-type: text/plain; charset=utf-8\x0d
+content-length: 12\x0d
+\x0d
+
+-- Server >>> Client (127.0.0.1:53273)
+Hello World!
+```
+
+The `MOJO_CLIENT_DEBUG` environment variable does the same for the user-agent, encrypted connections are shown after
+decryption. Both work with all commands and in tests, there is no overhead when they are not set.
+
+```
+$ MOJO_CLIENT_DEBUG=1 python app.py get /
+$ MOJO_CLIENT_DEBUG=1 mojolicious get https://mojolicious.org
+$ MOJO_SERVER_DEBUG=1 MOJO_CLIENT_DEBUG=1 pytest -s
+```
+
 ## Real-Time Web
 
 ### WebSocket Chat

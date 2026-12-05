@@ -299,7 +299,14 @@ class App:
             from mojolicious.user_agent import UserAgent
 
             self._ua = UserAgent()
+            # Registered late, so other "app:stop" hooks can still use the user agent
+            self.hooks.add_hook('app:stop', self._close_ua)
         return self._ua
+
+    async def _close_ua(self, app: 'App') -> None:
+        ua, self._ua = self._ua, None
+        if ua is not None:
+            await ua.aclose()
 
     def under(self, *args: RouteArg, **constraints: PlaceholderType) -> Route:
         """Generate a route with an intermediate destination, returning `False` from its action stops dispatch.

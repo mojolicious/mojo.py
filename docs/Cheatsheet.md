@@ -213,3 +213,13 @@ ctx.res.status_code
 | `mojolicious create-full-app` | Create a well-structured application |
 | `mojolicious create-plugin` | Create a plugin |
 | `mojolicious get` | Perform HTTP request, and extract data with CSS selectors or JSON Pointers |
+
+## Environment Variables
+
+| Variable | Description |
+|---|---|
+| `MOJO_MODE` | Operating mode, defaults to `development` |
+| `MOJO_LOG_LEVEL` | Log level, defaults to `trace` in development mode and `info` otherwise |
+| `MOJO_CONFIG` | Config file for the `toml_config`, `json_config`, and `yaml_config` plugins |
+| `MOJO_SERVER_DEBUG` | Show everything the web server sends and receives on `STDERR` |
+| `MOJO_CLIENT_DEBUG` | Show everything the user-agent sends and receives on `STDERR` |

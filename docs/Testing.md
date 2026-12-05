@@ -187,6 +187,16 @@ def test_helpers():
     assert ctx.greeting('Sara') == 'Hello Sara!'
 ```
 
+### Debugging
+
+To see everything the test server and the test user-agent send and receive, set the `MOJO_SERVER_DEBUG` or
+`MOJO_CLIENT_DEBUG` environment variables. The output is part of the captured `STDERR` of failing tests, or shown
+right away with `pytest -s`.
+
+```
+$ MOJO_CLIENT_DEBUG=1 pytest -s tests/test_login.py
+```
+
 ### Exceptions
 
 During tests the exception format of the application is plain text, so failed requests show the full traceback in

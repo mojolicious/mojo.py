@@ -89,6 +89,8 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
     res = ctx.res
     ctx.log.trace(f'{res.status_code} {status_message(res.status_code)} ({time.perf_counter() - started:.6f}s)')
     await ctx.emit('finish')
+    # Uploads are only available while the request is handled, save them to keep them
+    await req.close()
 
 
 async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:

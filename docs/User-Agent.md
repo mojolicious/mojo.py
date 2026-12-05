@@ -150,6 +150,15 @@ with CSS selectors or JSON Pointers, see the [Cookbook](Cookbook.md#command-line
 $ mojolicious get mojolicious.org 'head > title' text
 ```
 
+### Debugging
+
+Set the `MOJO_CLIENT_DEBUG` environment variable to see everything the user-agent sends and receives on `STDERR`,
+encrypted connections are shown after decryption.
+
+```
+$ MOJO_CLIENT_DEBUG=1 mojolicious get https://mojolicious.org
+```
+
 ## DOM
 
 The HTML/XML parser with CSS selector support is built right in. It is very relaxed and handles all kinds of broken

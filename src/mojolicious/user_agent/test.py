@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import uvicorn
 import yaml
 
+from mojolicious.debug import server_debug
 from mojolicious.sse import SSEEvent
 from mojolicious.user_agent import UserAgent
 from mojolicious.user_agent.response import UserAgentResponse
@@ -48,7 +49,8 @@ class TestServer:
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         self.port = sock.getsockname()[1]
-        config = uvicorn.Config(self.app, log_level='warning', ws='websockets-sansio', lifespan='on')
+        http = 'mojolicious.debug:DebugHTTPProtocol' if server_debug() else 'auto'
+        config = uvicorn.Config(self.app, http=http, log_level='warning', ws='websockets-sansio', lifespan='on')
         server = self._server = uvicorn.Server(config)
         server.install_signal_handlers = lambda: None  # pyright: ignore[reportAttributeAccessIssue]
         started = threading.Event()

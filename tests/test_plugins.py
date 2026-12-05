@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-)
+from mojolicious import App
 from mojolicious.plugins import env_config, json_config, mount, toml_config, yaml_config
 
 HOME = Path(__file__).parent / 'support' / 'full_app'

@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import uvicorn
 
+from mojolicious.debug import server_debug
 from mojolicious.logger import LEVELS
 
 if TYPE_CHECKING:
@@ -126,6 +127,7 @@ async def run(app: 'App', args: list[str]) -> None:
 
     settings: dict[str, Any] = {
         'forwarded_allow_ips': '*' if options.proxy else None,
+        'http': 'mojolicious.debug:DebugHTTPProtocol' if server_debug() else 'auto',
         'limit_max_requests': options.requests,
         'log_level': 'warning',
         'root_path': options.root_path,

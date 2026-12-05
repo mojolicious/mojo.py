@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-)
+from mojolicious import App
 from mojolicious.router import Plan
 
 HOME = Path(__file__).parent / 'support' / 'full_app'

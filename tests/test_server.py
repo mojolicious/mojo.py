@@ -49,6 +49,13 @@ def wait_for(check, timeout: float = 15) -> None:
     raise TimeoutError('Server did not start')
 
 
+@pytest.fixture
+def socket_dir():
+    # UNIX socket paths are limited to about 100 characters, which tmp_path often exceeds
+    with tempfile.TemporaryDirectory(prefix='mojo') as directory:
+        yield directory
+
+
 def port_open(port: int) -> bool:
     with socket.socket() as sock:
         return sock.connect_ex(('127.0.0.1', port)) == 0
@@ -97,10 +104,9 @@ class TestListen:
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='UNIX domain sockets and SIGINT')
 class TestServer:
-    def test_http_https_and_unix_socket(self, tmp_path: Path):
+    def test_http_https_and_unix_socket(self, tmp_path: Path, socket_dir: str):
         http, https = free_port(), free_port()
-        directory = tempfile.mkdtemp(prefix='mojo')
-        sock = os.path.join(directory, 'app.sock')
+        sock = os.path.join(socket_dir, 'app.sock')
         process = start(
             tmp_path,
             '-l', f'http://127.0.0.1:{http}',
@@ -126,6 +132,35 @@ class TestServer:
         assert f'Web application available at http://127.0.0.1:{http}/' in err
         assert f'Web application available at https://127.0.0.1:{https}/' in err
         assert not os.path.exists(sock)
+
+    def test_client_debug_tls_and_unix_socket(self, tmp_path: Path, socket_dir: str, monkeypatch, capsys):
+        monkeypatch.setenv('MOJO_CLIENT_DEBUG', '1')
+        https = free_port()
+        sock = os.path.join(socket_dir, 'app.sock')
+        process = start(
+            tmp_path,
+            '-l', f'https://127.0.0.1:{https}?cert={CERT_DIR / "server.crt"}&key={CERT_DIR / "server.key"}',
+            '-l', f'http+unix://{sock.replace("/", "%2F")}',
+        )  # fmt: skip
+        try:
+            wait_for(lambda: port_open(https) and os.path.exists(sock))
+
+            async def requests() -> None:
+                async with UserAgent(ca=str(CERT_DIR / 'ca.crt')) as ua:
+                    await ua.get(f'https://localhost:{https}/')
+                async with UserAgent(uds=sock) as ua:
+                    await ua.get('http://localhost/')
+
+            asyncio.run(requests())
+        finally:
+            stop(process)
+
+        # TLS connections are shown decrypted
+        err = capsys.readouterr().err
+        assert f'-- Client >>> Server (localhost:{https})\nGET / HTTP/1.1\\x0d\n' in err
+        assert f'-- Client <<< Server (localhost:{https})\nHTTP/1.1 200 OK\\x0d\n' in err
+        assert f'-- Client >>> Server ({sock})\nGET / HTTP/1.1\\x0d\n' in err
+        assert f'-- Client <<< Server ({sock})\nHTTP/1.1 200 OK\\x0d\n' in err
 
     def test_client_certificates(self, tmp_path: Path):
         port = free_port()
@@ -194,6 +229,24 @@ class TestServer:
             assert asyncio.run(request()) == '/myapp/'
         finally:
             stop(process)
+
+    def test_server_debug(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv('MOJO_SERVER_DEBUG', '1')
+        port = free_port()
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{port}')
+        try:
+            wait_for(lambda: port_open(port))
+
+            async def request() -> str:
+                async with UserAgent() as ua:
+                    return await (await ua.get(f'http://127.0.0.1:{port}/')).text()
+
+            assert asyncio.run(request()) == 'Hello http 127.0.0.1'
+        finally:
+            _, err = stop(process)
+        assert '-- Server <<< Client (127.0.0.1:' in err
+        assert 'GET / HTTP/1.1\\x0d' in err
+        assert '-- Server >>> Client (127.0.0.1:' in err
 
     def test_requests_need_workers(self, tmp_path: Path):
         process = start(tmp_path, '-l', f'http://127.0.0.1:{free_port()}', '--requests', '100')

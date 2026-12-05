@@ -6,9 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from mojolicious import (
-    App,
-)
+from mojolicious import App
+from mojolicious.session import sign
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -59,15 +58,12 @@ class TestSessions:
         async def index(ctx):
             await ctx.render(text=json.dumps(ctx.session))
 
-        def signed(value: bytes) -> str:
-            from mojolicious.session import _b64encode, _hmac
-
-            encoded = _b64encode(value)
-            return f'mojolicious={encoded}--{_hmac("s3cret", encoded)}'
+        def signed(value: str) -> str:
+            return f'mojolicious={sign("s3cret", value)}'
 
         with app.test_ua() as t:
-            t.get_ok('/', headers={'Cookie': signed(b'not json')}).body_is('{}')
-            t.get_ok('/', headers={'Cookie': signed(b'[1, 2]')}).body_is('{}')
+            t.get_ok('/', headers={'Cookie': signed('not json')}).body_is('{}')
+            t.get_ok('/', headers={'Cookie': signed('[1, 2]')}).body_is('{}')
             t.get_ok('/', headers={'Cookie': 'mojolicious=%%%--abc'}).body_is('{}')
             t.get_ok('/', headers={'Cookie': 'mojolicious=nosignature'}).body_is('{}')
             app.session.encrypted = True

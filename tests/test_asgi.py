@@ -7,9 +7,7 @@ from typing import Any
 
 import pytest
 
-from mojolicious import (
-    App,
-)
+from mojolicious import App
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 

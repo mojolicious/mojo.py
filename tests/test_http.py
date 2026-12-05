@@ -12,7 +12,7 @@ from mojolicious import (
     Headers,
     Params,
 )
-from mojolicious.body import Body, Upload, empty_stream
+from mojolicious.body import Body, empty_stream
 from mojolicious.cookie import parse_cookie, stringify_cookie
 from mojolicious.mime import Mime
 from mojolicious.request import ServerRequest
@@ -152,12 +152,26 @@ class TestBody:
         assert asyncio.run(self.body([b'<p>Hi</p>'], []).html()).at('p').text() == 'Hi'
 
     def test_upload(self, tmp_path: Path):
-        upload = Upload('file', 'test.txt', 'text/plain')
-        upload._write(b'Hello')
-        assert repr(upload) == "Upload(name='file', filename='test.txt', size=5)"
-        asyncio.run(upload.save(tmp_path / 'test.txt'))
+        content = (
+            b'--b\r\nContent-Disposition: form-data; name="file"; filename="test.txt"\r\n'
+            b'Content-Type: text/plain\r\n\r\nHello\r\n--b--\r\n'
+        )
+        body = self.body([content], [('Content-Type', 'multipart/form-data; boundary=b')])
+
+        async def uploaded() -> None:
+            upload = await body.upload('file')
+            assert upload is not None
+            assert repr(upload) == "Upload(name='file', filename='test.txt', size=5)"
+            await upload.save(tmp_path / 'test.txt')
+            assert await upload.read() == b'Hello'
+
+            # Temporary files are gone once the body has been closed
+            await body.close()
+            with pytest.raises(ValueError):
+                await upload.read()
+
+        asyncio.run(uploaded())
         assert (tmp_path / 'test.txt').read_bytes() == b'Hello'
-        assert asyncio.run(upload.read()) == b'Hello'
 
     def test_body(self):
         async def stream():
@@ -170,7 +184,7 @@ class TestBody:
 
         async def twice():
             consumed = Body(Headers(), stream())
-            [chunk async for chunk in consumed._read_stream()]
+            [chunk async for chunk in consumed]
             await consumed.buffer()
 
         with pytest.raises(RuntimeError, match='already been consumed'):
@@ -186,6 +200,7 @@ class TestBody:
         upload = asyncio.run(body.upload('f'))
         assert upload is not None
         assert upload.content_type == 'application/octet-stream'
+        asyncio.run(body.close())
 
 
 class TestRequests:

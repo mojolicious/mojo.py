@@ -23,7 +23,7 @@ def blocks(path: Path) -> list[str]:
     return BLOCK_RE.findall(path.read_text())
 
 
-@pytest.mark.parametrize('path', DOCS, ids=lambda path: path.name)
+@pytest.mark.parametrize('path', DOCS, ids=lambda path: path.relative_to(ROOT).as_posix())
 def test_examples_compile(path: Path):
     for block in blocks(path):
         compile(block, str(path), 'exec', flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)

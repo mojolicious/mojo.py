@@ -31,11 +31,15 @@ class Upload:
         self.filename = filename
         self.content_type = content_type
         self.size = 0
-        # Closed automatically when the upload is garbage collected
+        # Closed together with the body, after the request has been handled
         self._file: SpooledTemporaryFile[bytes] = SpooledTemporaryFile(max_size=UPLOAD_MEMORY_LIMIT)  # noqa: SIM115
 
     def __repr__(self) -> str:
         return f'Upload(name={self.name!r}, filename={self.filename!r}, size={self.size})'
+
+    def close(self) -> None:
+        """Delete the temporary file, this happens automatically after the request has been handled."""
+        self._file.close()
 
     async def read(self) -> bytes:
         """Read the whole upload into memory."""
@@ -74,6 +78,11 @@ class Body:
 
     def __aiter__(self) -> AsyncIterator[bytes]:
         return self._chunks()
+
+    async def close(self) -> None:
+        """Release resources, like the temporary files of uploads."""
+        for upload in self._uploads or []:
+            upload.close()
 
     async def buffer(self) -> bytes:
         """Read the whole body into memory, the result is cached so it can be read again."""

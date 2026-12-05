@@ -19,6 +19,7 @@ from httpx2.websockets import (
     WebSocketUpgradeError,
 )
 
+from mojolicious.debug import client_debug, debug_client
 from mojolicious.hooks import Hooks
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET
@@ -96,6 +97,8 @@ class UserAgent:
             transport=transport,
             verify=verify,
         )
+        if client_debug():
+            debug_client(self._client)
 
     async def __aenter__(self) -> 'UserAgent':
         return self

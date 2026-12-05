@@ -74,5 +74,6 @@ class TestValidator:
         assert not v.required('num').num().is_valid()
         assert v.every_param('missing') == []
         assert not validator.validation({}).has_data
+        upload.close()
         with pytest.raises(ValueError, match='Schema needs a name'):
             validator.add_schema({'type': 'object'})
