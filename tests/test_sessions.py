@@ -165,6 +165,20 @@ class TestSessions:
             t.get_ok('/session', headers={'Cookie': f'mojolicious={value}'}).body_is('{}')
             t.get_ok('/other', headers={'Cookie': f'other={value}'}).body_is('None')
 
+    def test_cookie_too_big(self, caplog):
+        app = App(secrets=['s3cret'])
+
+        @app.get('/')
+        async def index(ctx):
+            ctx.session['data'] = ctx.req.query.get('data')
+            await ctx.render(text='ok')
+
+        with app.test_ua() as t:
+            t.get_ok('/', query={'data': 'x' * 2000}).status_is(200)
+            assert 'bigger than 4KiB' not in caplog.text
+            t.get_ok('/', query={'data': 'x' * 5000}).status_is(200)
+            assert 'Cookie "mojolicious" is bigger than 4KiB' in caplog.text
+
     def test_insecure_secret_warning(self, caplog):
         App().warmup()
         assert 'Your secret passphrase needs to be changed' in caplog.text

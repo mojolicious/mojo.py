@@ -26,6 +26,10 @@ def app():
     async def data(ctx):
         await ctx.render(json={'name': 'Sara', 'roles': ['admin', 'ünicode'], 'id': 23})
 
+    @app.get('/headers')
+    async def headers(ctx):
+        await ctx.render(text=str({name: ctx.req.get(name) for name in ('X-Test', 'Invalid')}))
+
     @app.cli.command('custom', description='Custom command')
     def custom(app, args):
         print(f'Custom: {args}')
@@ -83,6 +87,11 @@ def test_get(app, capsys):
     assert capsys.readouterr().out == 'a\n'
 
 
+def test_get_headers(app, capsys):
+    app.start('get', '-H', 'X-Test:  Hello World ', '-H', 'Invalid', '/headers')
+    assert capsys.readouterr().out == "{'X-Test': 'Hello World', 'Invalid': None}"
+
+
 def test_get_json_pointer(app, capsys):
     app.start('get', '/json', '/name')
     assert capsys.readouterr().out == 'Sara\n'
@@ -127,6 +136,8 @@ def test_generators(tmp_path, monkeypatch, capsys):
     main(['create-lite-app', 'lite.py'])
     assert '[exists] lite.py' in capsys.readouterr().err
     assert (tmp_path / 'lite.py').read_text().startswith('from mojolicious import App')
+    # The generated application must not fetch URLs for clients
+    assert 'ctx.ua' not in (tmp_path / 'lite.py').read_text()
     assert 'secrets = ["' in (tmp_path / 'config.toml').read_text()
     assert (tmp_path / 'controllers' / 'example.py').exists()
     assert (tmp_path / 'mojolicious-plugin-greeting' / 'src' / 'greeting' / '__init__.py').exists()

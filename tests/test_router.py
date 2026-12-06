@@ -44,7 +44,6 @@ class TestRouter:
         removed = app.get('/removed').to(lambda ctx: ctx.render(text='Removed'))
         removed.remove()
         assert removed.parent is None
-        assert app.router.find('foo') is foo
         assert app.router.lookup('foo') is foo
         # Added after the first lookup
         bar = app.get('/bar').name('bar')

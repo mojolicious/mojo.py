@@ -506,6 +506,9 @@ app.plugin(mount, app=blog, path='/blog')
 app.plugin(mount, app=api, host=r'^api\.example\.com$')
 ```
 
+Mounted applications are started and stopped together with your application, ASGI applications receive lifespan
+events, and state they store during startup is available to all their requests.
+
 ### Introspection
 
 The `routes` command can be used to list all available routes together with names and the compiled regular

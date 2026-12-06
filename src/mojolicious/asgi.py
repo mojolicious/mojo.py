@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import tempfile
 import time
 from collections import deque
@@ -60,6 +61,10 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
             # disconnects
             watcher = asyncio.create_task(inbox.wait_disconnect())
             watcher.add_done_callback(lambda task: task.cancelled() or handler.cancel())
+            # Responses to HEAD requests are complete once the headers have been sent, so actions waiting for their
+            # content to be sent, like Server-Sent Events, would wait forever
+            if scope['method'] == 'HEAD':
+                stream.add_done_callback(lambda _: handler.cancel())
             streams.append((stream, watcher))
             return
         # The server closes the connection right after responses that leave the request body unread, so read a
@@ -84,6 +89,9 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
         except asyncio.CancelledError:
             handler.cancel()
             raise
+        # Exceptions in the exception page, the server sends a "500" response itself
+        if not handler.cancelled() and (error := handler.exception()) is not None:
+            ctx.log.error('Exception while rendering exception', exc_info=error)
 
         if streams:
             # Wait for streaming responses to finish, or for the client to disconnect
@@ -167,10 +175,7 @@ async def _lifespan(app: 'App', receive: Receive, send: Send) -> None:
         message = await receive()
         if message['type'] == 'lifespan.startup':
             try:
-                setup_logging()
-                app.warmup()
-                await app.hooks.run_hook('app:warmup', app)
-                await app.hooks.server_start(app)
+                await startup(app)
             except Exception as error:
                 app.log.exception('Application startup failed')
                 await send({'type': 'lifespan.startup.failed', 'message': str(error)})
@@ -185,6 +190,14 @@ async def _lifespan(app: 'App', receive: Receive, send: Send) -> None:
                 return
             await send({'type': 'lifespan.shutdown.complete'})
             return
+
+
+async def startup(app: 'App') -> None:
+    """Start the application like the ASGI lifespan protocol does, errors are not caught."""
+    setup_logging()
+    app.warmup()
+    await app.hooks.run_hook('app:warmup', app)
+    await app.hooks.server_start(app)
 
 
 def relative_path(scope: Scope) -> str:
@@ -323,6 +336,53 @@ class _Inbox:
         if message['type'] == 'http.disconnect':
             self.disconnected = True
         return message
+
+
+class Lifespan:
+    """Drive the lifespan protocol of another ASGI application, like ASGI servers do, used for mounted applications.
+
+    State the application stores during startup is available as `state`. Applications that do not support the
+    protocol, by returning or raising right away, or by sending anything else, are just not started and stopped."""
+
+    def __init__(self, app: Callable[[Scope, Receive, Send], Awaitable[None]], log: logging.Logger) -> None:
+        self.state: dict[str, Any] = {}
+        self._app = app
+        self._log = log
+        self._inbox: asyncio.Queue[Message] = asyncio.Queue()
+        self._outbox: asyncio.Queue[Message] = asyncio.Queue()
+        self._task: asyncio.Future[None] | None = None
+
+    async def start(self) -> None:
+        """Send the `lifespan.startup` event and wait for the application to be started."""
+        scope: Scope = {'type': 'lifespan', 'asgi': {'version': '3.0', 'spec_version': '2.0'}, 'state': self.state}
+        self._task = asyncio.ensure_future(self._app(scope, self._inbox.get, self._outbox.put))
+        if not await self._exchange(self._task, 'startup'):
+            self._task = None
+
+    async def stop(self) -> None:
+        """Send the `lifespan.shutdown` event and wait for the application to be stopped."""
+        if (task := self._task) is None:
+            return
+        self._task = None
+        if await self._exchange(task, 'shutdown'):
+            await task
+
+    async def _exchange(self, task: asyncio.Future[None], event: str) -> bool:
+        await self._inbox.put({'type': f'lifespan.{event}'})
+        reply = asyncio.ensure_future(self._outbox.get())
+        await asyncio.wait([reply, task], return_when=asyncio.FIRST_COMPLETED)
+        message = reply.result() if reply.done() else None
+        if message is not None and message['type'] == f'lifespan.{event}.complete':
+            return True
+
+        reply.cancel()
+        task.cancel()
+        # Also retrieves exceptions, which are expected from applications without lifespan support
+        await asyncio.gather(task, return_exceptions=True)
+        if message is not None and message['type'] == f'lifespan.{event}.failed':
+            raise RuntimeError(message.get('message') or f'Mounted application {event} failed')
+        self._log.debug('Mounted application does not support lifespan events')
+        return False
 
 
 async def _drain(body: AsyncIterator[bytes], limit: int = BODY_BUFFER_LIMIT) -> None:

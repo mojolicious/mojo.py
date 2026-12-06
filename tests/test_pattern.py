@@ -1,5 +1,6 @@
 """Route patterns."""
 
+import re
 from urllib.parse import unquote
 
 import pytest
@@ -110,6 +111,15 @@ def test_regex_characters():
     pattern = Pattern('/.+<:test>')
     assert pattern.match('/.+test', is_endpoint=False) == {'test': 'test'}
     assert pattern.render({'test': '23'}, is_endpoint=False) == '/.+23'
+
+
+def test_capture_groups():
+    pattern = Pattern('/:a/:b', constraints={'a': r'(x|y)z'})
+    assert pattern.match('/xz/foo', is_endpoint=True) == {'a': 'xz', 'b': 'foo'}
+    pattern = Pattern('/<a:pair>/:b', types={'pair': re.compile(r'(\d)-(\d)')})
+    assert pattern.match('/1-2/foo', is_endpoint=True) == {'a': '1-2', 'b': 'foo'}
+    pattern = Pattern('/:a', constraints={'ext': r'(j)son'})
+    assert pattern.match('/foo.json', is_endpoint=True) == {'a': 'foo', 'ext': 'json'}
 
 
 @pytest.mark.parametrize('value', [unquote('abc%3Ccba'), unquote('abc%3Ecba'), unquote('abc%25cba'), 'abc%20cba'])

@@ -1,5 +1,6 @@
 """Renderer for dynamic content."""
 
+import asyncio
 import gzip
 import json as _json
 import re
@@ -171,8 +172,9 @@ class Renderer:
             # Content that is already encoded, like pre-compressed files, must not be compressed again
             if _accepts_gzip(ctx.req.get('Accept-Encoding') or '') and 'Content-Encoding' not in res.headers:
                 res.set('Content-Encoding', 'gzip')
-                # Level 9 is several times slower for barely smaller output, 6 is the zlib default
-                output = gzip.compress(output, compresslevel=6)
+                # Level 9 is several times slower for barely smaller output, 6 is the zlib default, and large responses
+                # would block all other requests while being compressed (like mojo.js)
+                output = await asyncio.to_thread(gzip.compress, output, compresslevel=6)
 
         if status is not None:
             res.status(status)

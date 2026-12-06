@@ -51,6 +51,8 @@ class TestStatic:
         assert self.dispatch(app, '/static/..\\hello.txt') == (False, None)
         assert self.dispatch(app, '/static//etc/hosts') == (False, None)
         assert self.dispatch(app, '/static///etc/hosts') == (False, None)
+        # Drive letters would replace the public directory on Windows
+        assert self.dispatch(app, '/static/C:/Windows/win.ini') == (False, None)
         assert self.dispatch(app, '/static//hello.txt') == (True, 200)
         assert self.dispatch(app, '/static/assets') == (False, None)
         assert self.dispatch(app, '/static/') == (False, None)

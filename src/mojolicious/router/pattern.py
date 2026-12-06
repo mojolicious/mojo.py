@@ -45,6 +45,8 @@ class Pattern:
     types: dict[str, PlaceholderType] = field(default_factory=dict[str, PlaceholderType])
     placeholders: list[str] = field(default_factory=list[str], init=False)
     _ast: list[_Token] = field(default_factory=list[_Token], init=False, repr=False)
+    # Named groups, so capture groups in constraints and types cannot shift the values of other placeholders
+    _groups: dict[str, str] = field(default_factory=dict[str, str], init=False, repr=False)
     regex: re.Pattern[str] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -65,9 +67,9 @@ class Pattern:
             return None
 
         captures = dict(self.defaults)
-        for name, value in zip([*self.placeholders, 'ext'], match.groups(), strict=False):
+        for group, value in match.groupdict().items():
             if value is not None:
-                captures[name] = value
+                captures[self._groups[group]] = value
         return Match(captures, path[match.end() :])
 
     def parse(self, path: str) -> 'Pattern':
@@ -106,6 +108,7 @@ class Pattern:
         parts: list[str] = []
         block = ''
         optional = True
+        self._groups = {}
 
         for token in self._ast:
             if token.op is _Op.SLASH:
@@ -119,15 +122,18 @@ class Pattern:
                 optional = False
             else:
                 if token.type is not None:
-                    part = self._compile_type(self.types.get(token.type, '?!'))
+                    part = self._compile_type(self.types.get(token.type, '(?!)'))
                 elif self.constraints.get(token.value) is not None:
                     part = self._compile_type(self.constraints[token.value])
                 elif token.op is _Op.WILDCARD:
-                    part = '(.*)'
+                    part = '.*'
                 elif token.op is _Op.RELAXED:
-                    part = '([^/]+)'
+                    part = '[^/]+'
                 else:
-                    part = '([^/.]+)'
+                    part = '[^/.]+'
+                group = f'p{len(self._groups)}'
+                self._groups[group] = token.value
+                part = f'(?P<{group}>{part})'
 
                 if token.value in self.defaults:
                     part += '?'
@@ -137,7 +143,8 @@ class Pattern:
             block = part + block
 
         if with_extension and (ext := self.constraints.get('ext')) is not None:
-            regex = r'\.' + self._compile_type(ext)
+            self._groups['ext'] = 'ext'
+            regex = rf'\.(?P<ext>{self._compile_type(ext)})'
             parts.append(f'/?(?:{regex})?$' if 'ext' in self.defaults else f'/?{regex}$')
 
         return re.compile(''.join(parts), re.DOTALL)
@@ -145,10 +152,10 @@ class Pattern:
     @staticmethod
     def _compile_type(value: PlaceholderType) -> str:
         if isinstance(value, re.Pattern):
-            return f'({value.pattern})'
+            return f'(?:{value.pattern})'
         if isinstance(value, str):
-            return f'({value})'
-        return '(' + '|'.join(re.escape(alternative) for alternative in sorted(value, reverse=True)) + ')'
+            return f'(?:{value})'
+        return '(?:' + '|'.join(re.escape(alternative) for alternative in sorted(value, reverse=True)) + ')'
 
     def _tokenize(self) -> None:
         in_name = False

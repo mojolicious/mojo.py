@@ -19,25 +19,17 @@ async def index(ctx):
     await ctx.render(inline=INDEX, inline_layout=LAYOUT, title='Welcome')
 
 
-@app.websocket('/title')
-async def title(ctx):
+@app.websocket('/heading')
+async def heading(ctx):
     ws = await ctx.accept()
-    async for url in ws:
-        res = await ctx.ua.get(url)
-        html = await res.html()
-        await ws.send(html.at('title').text())
+    await ws.send('Welcome to the Mojolicious real-time web framework!')
 
 
 INDEX = """
-<h1>Welcome to the Mojolicious real-time web framework!</h1>
+<h1>Waiting...</h1>
 <script>
-  const ws = new WebSocket('{{ url_for('title') }}');
-  ws.onmessage = event => {
-    const p = document.createElement('p');
-    p.textContent = event.data;
-    document.body.append(p);
-  };
-  ws.onopen = event => { ws.send('https://mojolicious.org'); };
+  const ws = new WebSocket('{{ url_for('heading') }}');
+  ws.onmessage = event => { document.querySelector('h1').textContent = event.data };
 </script>
 """
 

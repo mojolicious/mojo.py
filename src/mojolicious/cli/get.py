@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -43,8 +44,11 @@ async def run(app: 'App | None', args: list[str]) -> None:
     if (extractor := _extractor(options.extract)) is None:
         p.error(f'unknown extractor "{" ".join(options.extract)}"')
 
-    headers = dict(header.split(':', 1) for header in options.header)
-    headers = {name.strip(): value.strip() for name, value in headers.items()}
+    # Invalid headers are ignored, like in Perl
+    headers: dict[str, str] = {}
+    for header in options.header:
+        if (match := re.match(r'^\s*([^:]+?)\s*:\s*(.*?)\s*$', header)) is not None:
+            headers[match.group(1)] = match.group(2)
     max_redirects = 10 if options.redirect else 0
 
     server = None

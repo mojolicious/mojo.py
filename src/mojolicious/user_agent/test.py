@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import uvicorn
 import yaml
 
+from mojolicious.asgi import startup
 from mojolicious.debug import server_debug
 from mojolicious.sse import SSEEvent
 from mojolicious.user_agent import UserAgent
@@ -46,44 +47,70 @@ class TestServer:
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result()
 
     def start(self) -> None:
-        """Start the server."""
+        """Start the application and the server, errors from `app:start` and `server:start` hooks are raised as
+        they are."""
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         self.port = sock.getsockname()[1]
         http = 'mojolicious.debug:DebugHTTPProtocol' if server_debug() else 'auto'
-        config = uvicorn.Config(self.app, http=http, log_level='warning', ws='websockets-sansio', lifespan='on')
+        # The application is started here instead of with the lifespan protocol, where uvicorn would only log hook
+        # errors (like mojo.js)
+        config = uvicorn.Config(self.app, http=http, log_level='warning', ws='websockets-sansio', lifespan='off')
         server = self._server = uvicorn.Server(config)
         server.install_signal_handlers = lambda: None  # pyright: ignore[reportAttributeAccessIssue]
-        started = threading.Event()
-
-        def serve() -> None:
-            asyncio.set_event_loop(self.loop)
-            self._serve_task = self.loop.create_task(server.serve(sockets=[sock]))
-            self.loop.call_soon(_wait_started, server, started)
-            self.loop.run_forever()
-
-        self._thread = threading.Thread(target=serve, daemon=True)
+        self._thread = threading.Thread(target=self.loop.run_forever, daemon=True)
         self._thread.start()
-        if not started.wait(10):
-            raise RuntimeError('Test server did not start')
+
+        try:
+            self.run(startup(self.app))
+        except BaseException:
+            sock.close()
+            self._close_loop()
+            raise
+        try:
+            self._serve_task = self.run(_serve(server, sock))
+        except BaseException:
+            sock.close()
+            self._stop_app()
+            raise
 
     def stop(self) -> None:
-        """Stop the server."""
-        if self._server is None or self._thread is None or self._serve_task is None:
+        """Stop the server and the application, errors from `server:stop` and `app:stop` hooks are raised as they
+        are."""
+        if self._server is None or self._serve_task is None:
             return
         self._server.should_exit = True
-        self.run(_wait_stopped(self._serve_task))
+        try:
+            self.run(_wait_stopped(self._serve_task))
+        finally:
+            self._stop_app()
+
+    def _close_loop(self) -> None:
+        if self._thread is None:
+            return
+        # Threads used by "asyncio.to_thread()", like for uploads and static files
+        self.run(self.loop.shutdown_default_executor())
         self.loop.call_soon_threadsafe(self.loop.stop)
         self._thread.join(10)
         self.loop.close()
         self._server = self._serve_task = self._thread = None
 
+    def _stop_app(self) -> None:
+        try:
+            self.run(self.app.hooks.server_stop(self.app))
+        finally:
+            self._close_loop()
 
-def _wait_started(server: uvicorn.Server, started: threading.Event) -> None:
-    if server.started:
-        started.set()
-    else:
-        asyncio.get_running_loop().call_later(0.01, _wait_started, server, started)
+
+async def _serve(server: uvicorn.Server, sock: socket.socket) -> asyncio.Task[None]:
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    # uvicorn has no event for this
+    while not server.started:
+        if task.done():
+            task.result()
+            raise RuntimeError('Test server did not start')
+        await asyncio.sleep(0.01)
+    return task
 
 
 async def _wait_stopped(task: asyncio.Task[None]) -> None:

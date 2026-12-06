@@ -55,11 +55,6 @@ class Params:
         """Get all values of a parameter."""
         return [value for key, value in self._pairs if key == name]
 
-    @property
-    def is_empty(self) -> bool:
-        """Check if there are no parameters."""
-        return not self._pairs
-
     def names(self) -> list[str]:
         """Get the names of all parameters, without duplicates."""
         return list(dict.fromkeys(key for key, _ in self._pairs))

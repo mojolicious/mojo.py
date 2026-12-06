@@ -128,6 +128,60 @@ class TestMount:
             t.post_ok('/chat/upload', body=b'x' * 10).body_is('10')
             t.post_ok('/chat/upload', body=b'x' * 11).status_is(413)
 
+    def test_asgi_lifespan(self):
+        events = []
+
+        async def lifespan_asgi(scope, receive, send):
+            if scope['type'] == 'lifespan':
+                while True:
+                    message = await receive()
+                    events.append(message['type'])
+                    if message['type'] == 'lifespan.startup':
+                        scope['state']['db'] = 'connected'
+                        await send({'type': 'lifespan.startup.complete'})
+                    else:
+                        await send({'type': 'lifespan.shutdown.complete'})
+                        return
+            events.append('request')
+            body = scope['state']['db'].encode()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+            await send({'type': 'http.response.body', 'body': body})
+
+        async def no_lifespan_asgi(scope, receive, send):
+            assert scope['type'] == 'http'
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+            await send({'type': 'http.response.body', 'body': b'Works'})
+
+        app = App()
+        app.plugin(mount, app=lifespan_asgi, path='/lifespan')
+        app.plugin(mount, app=no_lifespan_asgi, path='/none')
+        with app.test_ua() as t:
+            assert events == ['lifespan.startup']
+            t.get_ok('/lifespan').status_is(200).body_is('connected')
+            t.get_ok('/none').status_is(200).body_is('Works')
+        assert events == ['lifespan.startup', 'request', 'lifespan.shutdown']
+
+    def test_asgi_lifespan_failed(self):
+        async def failing_asgi(scope, receive, send):
+            await receive()
+            await send({'type': 'lifespan.startup.failed', 'message': 'No database'})
+
+        app = App()
+        app.plugin(mount, app=failing_asgi, path='/failing')
+        with pytest.raises(RuntimeError, match='No database'), app.test_ua():
+            pass
+
+        async def failing_shutdown_asgi(scope, receive, send):
+            await receive()
+            await send({'type': 'lifespan.startup.complete'})
+            await receive()
+            await send({'type': 'lifespan.shutdown.failed', 'message': 'Still busy'})
+
+        app = App()
+        app.plugin(mount, app=failing_shutdown_asgi, path='/failing')
+        with pytest.raises(RuntimeError, match='Still busy'), app.test_ua():
+            pass
+
 
 class TestProxy:
     def test_proxy_get(self):

@@ -360,4 +360,5 @@ def _query(query: Query | None) -> httpx2.QueryParams | None:
         return None
     if isinstance(query, Params):
         return httpx2.QueryParams(list(query))
-    return httpx2.QueryParams([(name, str(value)) for name, value in query.items()])
+    # Lists become repeated values and "None" removes a value, like in Perl's Mojo::URL
+    return httpx2.QueryParams({name: value for name, value in query.items() if value is not None})

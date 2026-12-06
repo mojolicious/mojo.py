@@ -148,6 +148,7 @@ class TestUserAgent:
                     'type': ctx.req.get('Content-Type'),
                     'auth': ctx.req.userinfo,
                     'query': params.get_all('q'),
+                    'query_string': ctx.req.query_string,
                 }
             )
 
@@ -158,13 +159,15 @@ class TestUserAgent:
                     yaml = await (await ua.post('/echo', yaml={'a': 1}, auth='sri:pass')).json()
                     form = await (await ua.post('/echo', form=Params('q=1&q=2'))).json()
                     query = await (await ua.get('/echo', query=Params('q=x&q=y'))).json()
+                    lists = await (await ua.get('/echo', query={'q': ['x', 'y'], 'n': None, 'i': 3})).json()
                     res = await ua.get('/echo', query={'q': 3})
-                    return [yaml, form['query'], query['query'], repr(res), res.type]
+                    return [yaml, form['query'], query['query'], lists['query_string'], repr(res), res.type]
 
-            yaml, form, query, res, content_type = t.run(requests())
-            assert yaml == {'body': 'a: 1\n', 'type': 'text/yaml', 'auth': 'sri:pass', 'query': []}
+            yaml, form, query, lists, res, content_type = t.run(requests())
+            assert yaml == {'body': 'a: 1\n', 'type': 'text/yaml', 'auth': 'sri:pass', 'query': [], 'query_string': ''}
             assert form == ['1', '2']
             assert query == ['x', 'y']
+            assert lists == 'q=x&q=y&i=3'
             assert res == '<UserAgentResponse [200]>'
             assert content_type == 'application/json; charset=utf-8'
 

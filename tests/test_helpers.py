@@ -1,6 +1,7 @@
 """Helpers, tag helpers, and hooks."""
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +149,31 @@ class TestHooks:
         with app.test_ua():
             assert events == ['server:start', 'app:start']
         assert events == ['server:start', 'app:start', 'server:stop', 'app:stop']
+
+    def test_lifecycle_errors(self):
+        threads = threading.active_count()
+        app = App()
+
+        @app.on_start
+        def start(app):
+            raise RuntimeError('Database is down')
+
+        # The test server reports startup errors right away, and does not leave its thread behind
+        with pytest.raises(RuntimeError, match='Database is down'):
+            app.test_ua()
+        assert threading.active_count() == threads
+
+        app = App()
+
+        @app.on_stop
+        def stop(app):
+            raise RuntimeError('Database is gone')
+
+        t = app.test_ua()
+        t.get_ok('/').status_is(404)
+        with pytest.raises(RuntimeError, match='Database is gone'):
+            t.close()
+        assert threading.active_count() == threads
 
     def test_render_and_send_hooks(self):
         app = App()

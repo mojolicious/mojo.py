@@ -101,7 +101,7 @@ class TestParams:
         assert params.names() == ['a', 'b', 'c']
         assert str(params.remove_empty()) == 'a=1&b=2&a=3'
         assert str(Params({'x': 'y z'}).append('x', '&')) == 'x=y+z&x=%26'
-        assert Params().is_empty
+        assert not Params()
 
     def test_dunder_methods(self):
         params = Params('a=1&b=2')
@@ -191,6 +191,9 @@ class TestBody:
         assert asyncio.run(count_files()) == 1000
         asyncio.run(body.close())
         body = self.body([part * 1001 + b'--b--\r\n'], multipart)
+        with pytest.raises(HTTPError, match='Maximum number of form parts exceeded'):
+            asyncio.run(body.form())
+        # Fails again instead of returning a partial form, the body has already been consumed
         with pytest.raises(HTTPError, match='Maximum number of form parts exceeded'):
             asyncio.run(body.form())
         # Uploads parsed before the limit was reached are still released with the body

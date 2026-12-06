@@ -74,6 +74,7 @@ class Body:
         self._buffer: bytes | None = None
         self._spool: SpooledTemporaryFile[bytes] | None = None
         self._form: Params | None = None
+        self._form_error: Exception | None = None
         self._uploads: list[Upload] | None = None
 
     def __aiter__(self) -> AsyncIterator[bytes]:
@@ -158,20 +159,27 @@ class Body:
         return yaml.safe_load(await self.buffer())
 
     async def _parse_form(self) -> None:
+        # The body can only be read once, so a failed parse fails again, instead of returning a partial form
+        if self._form_error is not None:
+            raise self._form_error
         if self._form is not None:
             return
         self._form = Params()
         self._uploads = []
         content_type, options = parse_options_header(self.get('Content-Type') or '')
-        if content_type == b'application/x-www-form-urlencoded':
-            text = (await self.buffer()).decode('utf-8', errors='replace')
-            try:
-                self._form = Params(parse_qsl(text, keep_blank_values=True, max_num_fields=self.max_form_parts))
-            except ValueError as error:
-                raise _too_many_parts() from error
-        elif content_type == b'multipart/form-data' and b'boundary' in options:
-            reader = _MultipartReader(self._form, self._uploads, self.max_form_parts)
-            await reader.read(options[b'boundary'], self._chunks())
+        try:
+            if content_type == b'application/x-www-form-urlencoded':
+                text = (await self.buffer()).decode('utf-8', errors='replace')
+                try:
+                    self._form = Params(parse_qsl(text, keep_blank_values=True, max_num_fields=self.max_form_parts))
+                except ValueError as error:
+                    raise _too_many_parts() from error
+            elif content_type == b'multipart/form-data' and b'boundary' in options:
+                reader = _MultipartReader(self._form, self._uploads, self.max_form_parts)
+                await reader.read(options[b'boundary'], self._chunks())
+        except Exception as error:
+            self._form_error = error
+            raise
 
     def _too_large(self) -> Exception:
         return HTTPError(413, 'Maximum message size exceeded')

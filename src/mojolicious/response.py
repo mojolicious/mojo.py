@@ -85,6 +85,9 @@ class ServerResponse:
         secure: bool = False,
     ) -> 'ServerResponse':
         """Add a `Set-Cookie` header."""
+        # Browsers silently ignore larger cookies
+        if len(value) > 4096 and (ctx := self._ctx) is not None:
+            ctx.log.error(f'Cookie "{name}" is bigger than 4KiB')
         cookie = stringify_cookie(
             name,
             value,

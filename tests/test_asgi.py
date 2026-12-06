@@ -194,6 +194,40 @@ class TestASGI:
         assert sent[1]['body'] == b'Sent'
         assert 'Exception after response has been sent' in caplog.text
 
+    def test_head_with_sse(self):
+        """Responses to HEAD requests are complete after the headers, actions waiting to send events get cancelled."""
+        app = App()
+        events: list[str] = []
+
+        @app.get('/events')
+        async def sse(ctx):
+            ctx.on('finish', lambda: events.append('finished'))
+            try:
+                while True:
+                    await ctx.write_sse('event')
+            finally:
+                events.append('cancelled')
+
+        sent = asgi(app, http_scope('/events', method='HEAD'), [{'type': 'http.request'}])
+        assert sent[0]['status'] == 200
+        assert sent[1] == {'type': 'http.response.body', 'body': b''}
+        assert events == ['cancelled', 'finished']
+
+    def test_exception_in_exception_page(self, caplog):
+        app = App(mode='production')
+
+        @app.get('/')
+        async def index(ctx):
+            raise ValueError('Original')
+
+        @app.helper
+        async def html_exception(ctx, error):
+            raise RuntimeError('Broken exception page')
+
+        assert asgi(app, http_scope('/'), [{'type': 'http.request'}]) == []
+        assert 'Exception while rendering exception' in caplog.text
+        assert 'Broken exception page' in caplog.text
+
     def test_session_store_exception(self, caplog):
         """Sessions that cannot be stored result in a normal exception page, without the headers of the failed body."""
         app = App(exception_format='txt', mode='production')

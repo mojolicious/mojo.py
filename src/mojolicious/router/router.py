@@ -86,10 +86,6 @@ class Router(Route):
 
         return True
 
-    def find(self, name: str) -> Route | None:
-        """Find a route by name, custom names take precedence over default names."""
-        return self._build_lookup_index().get(name)
-
     def load_action(self, controller: str, action: str) -> Callable[..., Any]:
         """Load an action function from a controller module in one of the namespaces, only public functions defined
         in the module itself can be actions."""
@@ -109,7 +105,8 @@ class Router(Route):
         raise LookupError(f'Controller "{controller}" does not exist')
 
     def lookup(self, name: str) -> Route | None:
-        """Find a route by name, with caching, the cache is reset whenever routes are added, removed, or renamed."""
+        """Find a route by name, custom names take precedence over default names. The index is cached, and reset
+        whenever routes are added, removed, or renamed."""
         if self._lookup_index is None:
             self._lookup_index = self._build_lookup_index()
         return self._lookup_index.get(name)

@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from mojolicious.asgi import relative_path
+from mojolicious.asgi import Lifespan, relative_path
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -20,6 +20,7 @@ class Mount:
     prefix: str
     app: ASGIApp
     host: re.Pattern[str] | None = None
+    lifespan: Lifespan | None = None
 
     def matches(self, scope: MutableMapping[str, Any]) -> bool:
         """Check if a connection should be handled by the mounted application."""
@@ -34,13 +35,18 @@ class Mount:
     def scope(self, scope: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
         """Scope for the mounted application, the prefix is added to the root path (the path always includes the
         root path in ASGI)."""
-        return {**scope, 'root_path': scope.get('root_path', '') + self.prefix}
+        mounted = {**scope, 'root_path': scope.get('root_path', '') + self.prefix}
+        # Like ASGI servers, every request gets a copy of the state from the lifespan startup
+        if self.lifespan is not None and self.lifespan.state:
+            mounted['state'] = {**scope.get('state', {}), **self.lifespan.state}
+        return mounted
 
 
 def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None = None) -> Mount:
     """Mount any ASGI application under a path prefix, including other Mojolicious applications.
 
-    Mounted Mojolicious applications share secrets with the parent and are started and stopped together with it.
+    Mounted applications are started and stopped together with the parent, other ASGI applications with lifespan
+    events. Mounted Mojolicious applications also share secrets with the parent.
 
     >>> app.plugin(mount, app=blog, path='/blog')
     >>> app.plugin(mount, app=fastapi_app, path='/api', host=r'^api\\.example\\.com$')
@@ -66,5 +72,16 @@ def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None =
 
         parent.hooks.add_hook('app:start', start)
         parent.hooks.add_hook('app:stop', stop)
+    else:
+        lifespan = entry.lifespan = Lifespan(app, parent.log)
+
+        async def start_lifespan(_: 'App') -> None:
+            await lifespan.start()
+
+        async def stop_lifespan(_: 'App') -> None:
+            await lifespan.stop()
+
+        parent.hooks.add_hook('app:start', start_lifespan)
+        parent.hooks.add_hook('app:stop', stop_lifespan)
 
     return entry

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import format_datetime, parsedate_to_datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 from mojolicious.body import CHUNK_SIZE
@@ -44,9 +44,10 @@ class Static:
 
         # Empty segments are dropped, so "/static//etc/passwd" cannot become an absolute path
         relative = '/'.join(part for part in req.path.removeprefix(self.prefix + '/').split('/') if part)
-        # Only canonical paths are allowed, URLs always use forward slashes, even on Windows
+        # Only canonical paths are allowed, URLs always use forward slashes, even on Windows, where drive letters like
+        # "C:" would also replace the public directory when joined
         normalized = posixpath.normpath(relative)
-        if relative != normalized or normalized.startswith('..') or '\\' in relative:
+        if relative != normalized or normalized.startswith('..') or '\\' in relative or PurePath(relative).anchor:
             return False
 
         for directory in self.public_paths:
