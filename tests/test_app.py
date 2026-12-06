@@ -142,6 +142,16 @@ async def redirect(ctx):
     await ctx.redirect_to('user', id=23)
 
 
+@app.get('/redirect/path')
+async def redirect_path(ctx):
+    await ctx.redirect_to('/user/日本 x')
+
+
+@app.any('/any')
+async def any_method(ctx):
+    await ctx.render(text='Any method')
+
+
 @app.get('/session')
 async def session(ctx):
     session = ctx.session
@@ -298,6 +308,11 @@ class TestBasics:
     def test_method_override(self, t):
         t.post_ok('/json?_method=PUT', json={'a': 1}).status_is(201).json_is({'echo': {'a': 1}})
 
+    def test_method_override_cannot_poison_routing_cache(self, t):
+        t.get_ok('/Y:/any').status_is(404)
+        t.post_ok('/any?_method=GET:/Y').status_is(200).body_is('Any method')
+        t.get_ok('/Y:/any').status_is(404)
+
 
 class TestRouting:
     def test_placeholders(self, t):
@@ -320,6 +335,8 @@ class TestRouting:
 
     def test_redirect(self, t):
         t.get_ok('/redirect').status_is(302).header_like('Location', r'^http://127\.0\.0\.1:\d+/user/23$')
+        t.get_ok('/redirect/path').status_is(302)
+        t.header_like('Location', r'^http://127\.0\.0\.1:\d+/user/%E6%97%A5%E6%9C%AC%20x$')
 
 
 class TestRequests:
@@ -450,6 +467,12 @@ class TestRealTime:
         t.websocket_ok('/json', json=True).send_ok({'test': 1}).message_ok().message_is({'test': 1, 'hello': 'world'})
         t.close_ok()
 
+    def test_websocket_invalid_json(self, t, caplog):
+        # Client errors do not get logged as server errors
+        t.websocket_ok('/json').send_ok('not json').closed_ok(1007)
+        t.websocket_ok('/json').send_ok('[' * 1_000_000).closed_ok(1007)
+        assert not [record for record in caplog.records if record.levelname == 'ERROR']
+
     def test_websocket_events(self, t):
         t.websocket_ok('/events').send_ok('olleh').message_ok().message_is('hello').close_ok()
 
@@ -498,6 +521,9 @@ def test_mock_context():
     ctx = app.new_mock_context(path='/foo?bar=baz')
     assert ctx.url_for('user', id=3) == '/user/3'
     assert ctx.url_for('/foo', query={'a': 'b'}, fragment='c') == '/foo?a=b#c'
+    for url in ['mailto:a@b.c', 'tel:123', '#top', '//cdn.example.com/x.js', 'https://mojolicious.org']:
+        assert ctx.url_for(url) == url
+    assert asyncio.run(ctx.tags.link_to('mailto:a@b.c', 'Mail')) == '<a href="mailto:a@b.c">Mail</a>'
     assert ctx.url_with('/x', query={'a': 'b'}) == '/x?bar=baz&a=b'
     ctx = app.new_mock_context(path='/foo?tag=a&tag=b&page=1')
     assert ctx.url_with('/x', query={'page': 2}) == '/x?tag=a&tag=b&page=2'

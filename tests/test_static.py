@@ -83,13 +83,16 @@ class TestStatic:
             ('bytes=5-999', 206, ' Static!\n'),
             ('bytes=4-4', 206, 'o'),
             ('bytes=0-0', 206, 'H'),
-            ('bytes=-', 206, 'Hello Static!\n'),
-            ('bytes=4-1', 416, ''),
-            ('invalid', 416, ''),
+            ('bytes=-', 200, 'Hello Static!\n'),
+            ('invalid', 200, 'Hello Static!\n'),
         ],
     )
     def test_ranges(self, t, range_, status, body):
         t.get_ok('/static/hello.txt', headers={'Range': range_}).status_is(status).body_is(body)
+
+    @pytest.mark.parametrize('range_', ['bytes=4-1', 'bytes=99-', 'bytes=14-20'])
+    def test_unsatisfiable_ranges(self, t, range_):
+        t.get_ok('/static/hello.txt', headers={'Range': range_}).status_is(416).header_is('Content-Range', 'bytes */14')
 
 
 class TestAssets:

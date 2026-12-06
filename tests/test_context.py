@@ -24,6 +24,10 @@ class TestContext:
         assert ctx.url_for_asset('https://cdn.example.com/a.js') == 'https://cdn.example.com/a.js'
         assert ctx.url_for_file('https://cdn.example.com/a.png') == 'https://cdn.example.com/a.png'
         assert ctx.url_for_file('a.png', absolute=True) == 'http://example.com/static/a.png'
+        # Paths are escaped like in Perl's Mojo::Path, without escaping them twice
+        assert ctx.url_for('/a b/日本?c=d#e') == '/a%20b/%E6%97%A5%E6%9C%AC?c=d#e'
+        assert ctx.url_for('/a%20b') == '/a%20b'
+        assert ctx.url_for_file('my file.txt') == '/static/my%20file.txt'
         with pytest.raises(RuntimeError, match='not a WebSocket handshake'):
             asyncio.run(ctx.accept())
         with pytest.raises(LookupError, match='No current route'):

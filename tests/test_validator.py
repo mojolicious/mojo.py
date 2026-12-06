@@ -63,6 +63,19 @@ class TestValidator:
         with pytest.raises(LookupError):
             validator.schema('missing')
 
+    def test_inline_schema_cache(self, monkeypatch):
+        compiled: list[object] = []
+        compile_schema = Validator._compile
+        monkeypatch.setattr(
+            Validator, '_compile', staticmethod(lambda schema: compiled.append(schema) or compile_schema(schema))
+        )
+        validator = Validator()
+        assert validator.schema({'type': 'integer', 'minimum': 1})(2).is_valid
+        assert not validator.schema({'minimum': 1, 'type': 'integer'})(0).is_valid
+        assert len(compiled) == 1
+        assert validator.schema({'type': 'string'})('x').is_valid
+        assert len(compiled) == 2
+
     def test_filters_and_uploads(self):
         validator = Validator()
         validator.add_filter('upper', lambda value: value.upper() if isinstance(value, str) else value)

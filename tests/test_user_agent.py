@@ -44,7 +44,7 @@ def t(server):
 
 
 class TestUserAgent:
-    def test_redirects(self, t):
+    def test_redirects(self, t, tmp_path, monkeypatch):
         async def follow(method, status, **options):
             async with UserAgent(base_url=t.url, max_redirects=5) as ua:
                 ua.add_hook('request', lambda ua, options: options.headers.update({'X-Custom': 'yes'}))
@@ -68,6 +68,20 @@ class TestUserAgent:
         status, data = t.run(follow('POST', 307, files={'file': ('a.txt', b'uploaded')}))
         assert (status, data['method']) == (200, 'POST')
         assert 'uploaded' in data['body']
+
+        # Files are streamed from disk, and sent again for redirects
+        upload = tmp_path / 'b.txt'
+        upload.write_bytes(b'from disk')
+        handles: list[Any] = []
+        path_open = Path.open
+        monkeypatch.setattr(Path, 'open', lambda self, *args: handles.append(path_open(self, *args)) or handles[-1])
+        status, data = t.run(follow('POST', 307, files={'file': upload}))
+        assert (status, data['method']) == (200, 'POST')
+        assert 'filename="b.txt"' in data['body']
+        assert 'from disk' in data['body']
+        assert len(handles) == 1
+        assert handles[0].closed
+        monkeypatch.undo()
 
         async def stream():
             yield b'data'
@@ -128,6 +142,15 @@ class TestUserAgent:
 
         assert t.run(request()) == b'Hello World'
 
+    def test_invalid_response_body(self, t):
+        async def request() -> None:
+            async with UserAgent(base_url=t.url) as ua:
+                res = await ua.post('/echo', body=b'{bad')
+                await res.json()
+
+        with pytest.raises(UserAgentError, match='Invalid JSON in response'):
+            t.run(request())
+
     def test_connection_error(self):
         async def request():
             async with UserAgent(timeout=1) as ua:
@@ -171,6 +194,27 @@ class TestUserAgent:
             assert res == '<UserAgentResponse [200]>'
             assert content_type == 'application/json; charset=utf-8'
 
+    def test_cookies(self):
+        app = App()
+
+        @app.get('/login')
+        async def login(ctx):
+            await ctx.res.set_cookie('sid', 'sri', path='/').send('ok')
+
+        @app.get('/whoami')
+        async def whoami(ctx):
+            await ctx.render(text=ctx.req.cookies.get('sid', 'anonymous'))
+
+        with app.test_ua() as t:
+
+            async def login_and_check(cookies: bool) -> str:
+                async with UserAgent(base_url=t.url, cookies=cookies) as ua:
+                    await ua.get('/login')
+                    return await (await ua.get('/whoami')).text()
+
+            assert t.run(login_and_check(True)) == 'sri'
+            assert t.run(login_and_check(False)) == 'anonymous'
+
     def test_method_shortcuts(self):
         app = App()
 
@@ -213,6 +257,13 @@ class TestUserAgent:
             with pytest.raises(UserAgentError, match='Maximum response size exceeded'):
                 t.run(request(99))
             assert closed == [True]
+
+            # Responses to HEAD requests have the "Content-Length" of the full body, but no body
+            async def head(size: int) -> str | None:
+                async with UserAgent(base_url=t.url, max_response_size=size) as ua:
+                    return (await ua.head('/')).get('Content-Length')
+
+            assert t.run(head(99)) == '100'
 
 
 class TestTestUserAgent:

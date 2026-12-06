@@ -25,6 +25,9 @@ class UserAgentResponse(Body):
         super().__init__(headers, _stream(response))
         # Content has already been decompressed
         self.auto_decompress = False
+        # Like Perl's Mojo::Transaction::HTTP::is_empty
+        status = response.status_code
+        self._is_empty = response.request.method == 'HEAD' or status < 200 or status in (204, 304)
         self.http_version = response.http_version
         self.status = response.status_code
         self.status_message = response.reason_phrase
@@ -83,6 +86,9 @@ class UserAgentResponse(Body):
                     break
                 yield event
             chunks = [buffer] if buffer else []
+
+    def _invalid(self, kind: str) -> Exception:
+        return UserAgentError(f'Invalid {kind} in response')
 
     def _too_large(self) -> Exception:
         return UserAgentError('Maximum response size exceeded')

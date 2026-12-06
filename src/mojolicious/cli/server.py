@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import os
 import socket
 import ssl
 import sys
@@ -73,14 +74,20 @@ class Listen:
         if self.fd is not None:
             return socket.socket(fileno=self.fd)
         if self.uds is not None:
-            Path(self.uds).unlink(missing_ok=True)
+            # Only stale sockets, so a typo in the path cannot delete a regular file (like Perl's Mojo::IOLoop::Server)
+            if Path(self.uds).is_socket():
+                Path(self.uds).unlink()
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.bind(self.uds)
-            return sock
-        family = socket.AF_INET6 if ':' in self.host else socket.AF_INET
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((self.host, self.port))
+            address: str | tuple[str, int] = self.uds
+        else:
+            sock = socket.socket(socket.AF_INET6 if ':' in self.host else socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            address = (self.host, self.port)
+        try:
+            sock.bind(address)
+        except OSError:
+            sock.close()
+            raise
         return sock
 
     def tls_settings(self) -> dict[str, Any]:
@@ -117,6 +124,8 @@ async def run(app: 'App', args: list[str]) -> None:
     options = parser().parse_args(args)
     if options.level is not None:
         app.log.setLevel(LEVELS[options.level])
+        # Worker processes import the application again
+        os.environ['MOJO_LOG_LEVEL'] = options.level
     try:
         listen = [Listen.parse(url) for url in options.listen or ['http://*:3000']]
     except ValueError as error:
@@ -127,6 +136,8 @@ async def run(app: 'App', args: list[str]) -> None:
 
     settings: dict[str, Any] = {
         'forwarded_allow_ips': '*' if options.proxy else None,
+        # Uvicorn would otherwise trust forwarded headers from localhost, like a reverse proxy that passes them through
+        'proxy_headers': options.proxy,
         'http': 'mojolicious.debug:DebugHTTPProtocol' if server_debug() else 'auto',
         'limit_max_requests': options.requests,
         'log_level': 'warning',
@@ -170,8 +181,8 @@ async def serve(app: 'App', listen: list[Listen], settings: Mapping[str, Any]) -
         await asyncio.gather(*(server.serve(sockets=sockets) for server, sockets in servers))
     finally:
         for location in listen:
-            if location.uds is not None:
-                Path(location.uds).unlink(missing_ok=True)
+            if location.uds is not None and Path(location.uds).is_socket():
+                Path(location.uds).unlink()
 
     # Application startup failed
     if not all(server.started for server, _ in servers):

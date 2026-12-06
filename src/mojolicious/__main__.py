@@ -118,6 +118,21 @@ dev = ["pytest>=8"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 """,
+    'README.md': """# {name}
+
+A [Mojolicious](https://mojolicious.github.io/mojo.py/) web application.
+
+```
+# Development server, restarts when files change
+$ python app.py server --reload
+
+# Tests
+$ pytest
+
+# Production server, without production mode error pages show stack traces and source code
+$ MOJO_MODE=production python app.py server -l http://*:8080 --workers 4
+```
+""",
 }
 
 PLUGIN = {

@@ -177,6 +177,18 @@ class TestTemplates:
         app.mode = 'development'
         assert asyncio.run(ctx.render_to_string('page')) == 'Second'
 
+    def test_new_views(self, tmp_path: Path):
+        (tmp_path / 'views').mkdir()
+        app = App(home=tmp_path, mode='production')
+        ctx = app.new_mock_context()
+        assert asyncio.run(ctx.render_to_string('new')) is None
+
+        # Views added while the application is running are only found in development mode
+        (tmp_path / 'views' / 'new.html.jinja').write_text('New')
+        assert asyncio.run(ctx.render_to_string('new')) is None
+        app.mode = 'development'
+        assert asyncio.run(ctx.render_to_string('new')) == 'New'
+
 
 class TestExceptions:
     def test_custom_exception_and_not_found_views(self, tmp_path: Path):

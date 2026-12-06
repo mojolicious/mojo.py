@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -324,10 +325,10 @@ class Context(EventEmitter):
                 raise LookupError('No current route to generate URL for')
             path, websocket = self.plan.render(values)
             return self._url_for_path(_escape_path(path), websocket, absolute, fragment, query)
-        if target.startswith('/'):
-            return self._url_for_path(target, False, absolute, fragment, query)
         if _is_absolute(target):
             return target
+        if target.startswith('/'):
+            return self._url_for_path(_escape_target(target), False, absolute, fragment, query)
 
         if (route := self.app.router.lookup(target)) is None:
             raise LookupError(f'No route "{target}" to generate URL for')
@@ -337,13 +338,13 @@ class Context(EventEmitter):
         """Generate a URL for a static asset with a checksum in its name."""
         if _is_absolute(path):
             return path
-        return self._url_for_path(self.app.static.asset_path(path), False, absolute, None, None)
+        return self.url_for(self.app.static.asset_path(path), absolute=absolute)
 
     def url_for_file(self, path: str, *, absolute: bool = False) -> str:
         """Generate a URL for a static file."""
         if _is_absolute(path):
             return path
-        return self._url_for_path(self.app.static.file_path(path), False, absolute, None, None)
+        return self.url_for(self.app.static.file_path(path), absolute=absolute)
 
     def url_with(
         self,
@@ -472,6 +473,14 @@ def _escape_path(path: str) -> str:
     return quote(path, safe="/!$&'()*+,;=:@")
 
 
+def _escape_target(target: str) -> str:
+    # Like Perl's Mojo::Path, characters that are already escaped stay as they are, and so do a query and fragment
+    return quote(target, safe="/!$&'()*+,;=:@%?#")
+
+
+# URLs with a scheme (like "mailto:"), protocol relative URLs and fragments are used as they are (like Perl)
+_ABSOLUTE_RE = re.compile(r'(?:[^:/?#]+:|//|#)')
+
+
 def _is_absolute(url: str) -> bool:
-    scheme, sep, _ = url.partition('://')
-    return bool(sep) and scheme.isalnum() and scheme[:1].isalpha()
+    return _ABSOLUTE_RE.match(url) is not None

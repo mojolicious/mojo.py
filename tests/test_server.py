@@ -94,6 +94,20 @@ class TestListen:
         with pytest.raises(ValueError, match='Unsupported listen location'):
             Listen.parse('ftp://*:21')
 
+    @pytest.mark.skipif(sys.platform == 'win32', reason='UNIX domain sockets')
+    def test_unix_socket_replaces_only_sockets(self, socket_dir: str):
+        # Stale sockets from a previous run are replaced
+        path = os.path.join(socket_dir, 'app.sock')
+        Listen(uds=path).bind().close()
+        Listen(uds=path).bind().close()
+
+        # Regular files are never deleted, like in Perl's Mojo::IOLoop::Server
+        file = Path(socket_dir) / 'important.txt'
+        file.write_text('keep me')
+        with pytest.raises(OSError):
+            Listen(uds=str(file)).bind()
+        assert file.read_text() == 'keep me'
+
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='UNIX domain sockets and SIGINT')
 class TestServer:
@@ -189,7 +203,9 @@ class TestServer:
 
     def test_workers(self, tmp_path: Path):
         port = free_port()
-        process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', '--workers', '2', '-L', 'info')
+        # Workers import the application again, the log level has to reach them too
+        extra = "@app.get('/level')\nasync def level(ctx):\n    await ctx.render(text=str(ctx.app.log.level))\n"
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', '--workers', '2', '-L', 'info', extra=extra)
         try:
             wait_for(lambda: port_open(port), 'server')
 
@@ -198,6 +214,12 @@ class TestServer:
                     return await (await ua.get(f'http://127.0.0.1:{port}/')).text()
 
             assert asyncio.run(request()) == 'Hello http 127.0.0.1'
+
+            async def level() -> str:
+                async with UserAgent() as ua:
+                    return await (await ua.get(f'http://127.0.0.1:{port}/level')).text()
+
+            assert asyncio.run(level()) == '20'
         finally:
             code, err = stop(process)
         assert code == 0, err
@@ -220,6 +242,22 @@ class TestServer:
                     return await (await ua.get(f'http://127.0.0.1:{port}/url')).text()
 
             assert asyncio.run(request()) == '/myapp/'
+        finally:
+            stop(process)
+
+    @pytest.mark.parametrize(('args', 'expected'), [((), 'Hello http 127.0.0.1'), (('-p',), 'Hello https 1.2.3.4')])
+    def test_proxy(self, tmp_path: Path, args: tuple[str, ...], expected: str):
+        port = free_port()
+        process = start(tmp_path, '-l', f'http://127.0.0.1:{port}', *args)
+        try:
+            wait_for(lambda: port_open(port), 'server')
+
+            async def request() -> str:
+                headers = {'X-Forwarded-For': '1.2.3.4', 'X-Forwarded-Proto': 'https'}
+                async with UserAgent() as ua:
+                    return await (await ua.get(f'http://127.0.0.1:{port}/', headers=headers)).text()
+
+            assert asyncio.run(request()) == expected
         finally:
             stop(process)
 

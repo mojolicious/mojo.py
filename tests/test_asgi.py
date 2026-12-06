@@ -69,7 +69,9 @@ class TestASGI:
     def test_inbox_limit(self):
         messages: list[dict[str, Any]] = [
             {'type': 'http.request', 'body': b'abc', 'more_body': True},
-            {'type': 'http.request', 'body': b'def', 'more_body': False},
+            {'type': 'http.request', 'body': b'defgh', 'more_body': True},
+            # Would still fit, but must not be kept after the chunk that was dropped
+            {'type': 'http.request', 'body': b'i', 'more_body': False},
             {'type': 'http.disconnect'},
         ]
 
@@ -192,6 +194,29 @@ class TestASGI:
 
         sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
         assert sent[1]['body'] == b'Sent'
+        assert 'Exception after response has been sent' in caplog.text
+
+    def test_exception_after_sse(self, caplog):
+        """Server-Sent Events responses end when the action fails, instead of waiting for the client to disconnect."""
+        app = App()
+
+        @app.get('/events')
+        async def events(ctx):
+            await ctx.write_sse('one')
+            raise ValueError('Too late')
+
+        async def receive() -> dict[str, Any]:
+            await asyncio.sleep(3600)
+            return {}
+
+        sent: list[MutableMapping[str, Any]] = []
+
+        async def send(message: MutableMapping[str, Any]) -> None:
+            sent.append(message)
+
+        asyncio.run(asyncio.wait_for(app(http_scope('/events'), receive, send), 5))
+        assert sent[1]['body'] == b'data: one\r\n\r\n'
+        assert sent[-1] == {'type': 'http.response.body', 'body': b''}
         assert 'Exception after response has been sent' in caplog.text
 
     def test_head_with_sse(self):

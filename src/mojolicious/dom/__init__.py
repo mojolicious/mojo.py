@@ -25,6 +25,8 @@ type FormValue = str | list[str] | None
 type Attrs = dict[str, str | None]
 type ValueNode = TextNode | CDATANode | CommentNode | DoctypeNode | PINode
 
+_NAME_RE = re.compile(r'[^\s"\'<>/=\x00-\x1f\x7f]+')
+
 _TYPES: dict[type[Node], str] = {
     RootNode: 'root',
     ElementNode: 'tag',
@@ -90,6 +92,11 @@ class DOM:
                 processed[_attr_name(key)] = None
             elif value is not None and value is not False:
                 processed[_attr_name(key)] = str(value)
+
+        # Names cannot be escaped, so names from user input, like "data" keys, must not be able to inject markup
+        for value in (name, *processed):
+            if _NAME_RE.fullmatch(value) is None:
+                raise ValueError(f'Invalid tag or attribute name "{value}"')
 
         element = ElementNode(name, processed)
         if content is not None:

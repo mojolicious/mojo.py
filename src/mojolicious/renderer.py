@@ -194,7 +194,12 @@ class Renderer:
         return RenderResult((await engine.render(ctx, options)).encode(), options.format or self.default_format)
 
     async def _render_view(self, ctx: 'Context', options: RenderOptions) -> RenderResult | None:
-        if (view := self.find_view(options)) is None or (engine := self.engines.get(view.engine)) is None:
+        view = self.find_view(options)
+        # Views added while the application is running, like Perl's Mojolicious checks for files on every render
+        if view is None and ctx.app.mode == 'development':
+            self.warmup()
+            view = self.find_view(options)
+        if view is None or (engine := self.engines.get(view.engine)) is None:
             return None
         options.view_path = view.path
         return RenderResult((await engine.render(ctx, options)).encode(), view.format)

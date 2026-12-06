@@ -239,13 +239,16 @@ async def proxy_request(ctx: 'Context', method: str, url: str, **options: Any) -
     `ctx.ua.request()`."""
     upstream = await ctx.ua.request(method, url, stream=True, **options)
     headers = upstream.headers.copy().dehop()
-    # The user agent has already decompressed the content
-    headers.remove('Content-Encoding').remove('Content-Length')
+    is_head = ctx.req.method == 'HEAD'
+    # The user agent has already decompressed the content, responses to HEAD requests have none, so their headers
+    # still describe the upstream content
+    if not is_head:
+        headers.remove('Content-Encoding').remove('Content-Length')
     res = ctx.res.status(upstream.status)
     for name, value in headers:
         res.append(name, value)
     # Responses to HEAD requests have no body, so the upstream connection would never be released
-    if ctx.req.method == 'HEAD':
+    if is_head:
         await upstream.close()
         return await res.send()
     await res.send(upstream)

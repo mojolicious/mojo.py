@@ -177,6 +177,11 @@ class TestSelectors:
         assert dom.at('p:has(:scope ~ i)').text() == 'Three'
         assert dom.find('div:not(:has(i)) > p')[-1].text(recursive=True) == 'Link'
         assert dom.at('div p').matches(':scope') is False
+        # The root has no siblings
+        assert dom.find(':scope + p') == []
+        assert dom.find(':scope ~ p') == []
+        assert dom.find('p:is(:scope + p)') == []
+        assert dom.at('p').matches(':scope ~ :scope > p') is False
 
     def test_unicode_and_escaped(self):
         dom = DOM('<html><div id="☃x">Snowman</div><div class="x ♥">Heart</div></html>')
@@ -297,6 +302,16 @@ class TestManipulation:
         assert str(DOM.new_tag('input', type='checkbox', checked=True, disabled=False, aria_label='Yes')) == (
             '<input type="checkbox" checked aria-label="Yes">'
         )
+        # Names cannot be escaped, so invalid ones are rejected
+        for name, attrs in [
+            ('div', {'data': {'a"><img src=x onerror=alert(1)>': 1}}),
+            ('div', {'on x': 1}),
+            ('div', {'a=b': 1}),
+            ('div onclick=x', {}),
+            ('', {}),
+        ]:
+            with pytest.raises(ValueError, match='Invalid tag or attribute name'):
+                DOM.new_tag(name, **attrs)
 
 
 class TestParserSecurity:
@@ -306,6 +321,17 @@ class TestParserSecurity:
         dom = DOM('<p>' + 'a<' * 500_000)
         assert time.perf_counter() - started < 3
         assert dom.at('p').text() == 'a<' * 500_000
+
+    def test_linear_siblings(self):
+        # Collecting siblings again for every element used to be quadratic, this took more than 30 seconds
+        dom = DOM('<div>' + '<p>x</p>' * 10_000 + '</div>')
+        started = time.perf_counter()
+        assert len(dom.find('p + p')) == 9_999
+        assert len(dom.find('p ~ p')) == 9_999
+        assert len(dom.find('p:nth-child(2n+1)')) == 5_000
+        assert len(dom.find('p:last-of-type')) == 1
+        assert len(dom.find('div > p:only-child')) == 0
+        assert time.perf_counter() - started < 3
 
     def test_image_alias(self):
         dom = DOM('<image src="foo.png">test')

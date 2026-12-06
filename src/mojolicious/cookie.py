@@ -1,5 +1,6 @@
 """HTTP cookie parsing and generation."""
 
+import re
 from datetime import datetime
 from email.utils import format_datetime
 from typing import Literal
@@ -7,19 +8,17 @@ from urllib.parse import quote, unquote
 
 type SameSite = Literal['lax', 'strict', 'none']
 
+_COOKIE_RE = re.compile(r'([^=;,\s]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;,\s]*))')
+
 
 def parse_cookie(header: str) -> dict[str, str]:
     """Parse a `Cookie` header, the first value wins for duplicate names."""
     cookies: dict[str, str] = {}
-    for pair in header.replace(',', ';').split(';'):
-        name, sep, value = pair.partition('=')
-        name = name.strip()
-        if not sep or not name or name in cookies:
-            continue
-        value = value.strip()
-        if len(value) > 1 and value.startswith('"') and value.endswith('"'):
-            value = value[1:-1]
-        cookies[name] = unquote(value)
+    # Quoted values can contain separators, like in Perl's Mojo::Util::split_cookie_header
+    for match in _COOKIE_RE.finditer(header):
+        name, quoted, plain = match.groups()
+        if name not in cookies:
+            cookies[name] = unquote(re.sub(r'\\(.)', r'\1', quoted) if quoted is not None else plain)
     return cookies
 
 

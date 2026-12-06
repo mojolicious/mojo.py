@@ -69,6 +69,8 @@ class Body:
         # Many tiny fields cost far more memory and CPU than their size suggests
         self.max_form_parts: int | None = 1000
         self.max_message_size: int | None = None
+        # Responses without a body, like for HEAD requests, still have the "Content-Length" of the full body
+        self._is_empty = False
         self._stream = stream
         self._consumed = False
         self._buffer: bytes | None = None
@@ -119,7 +121,12 @@ class Body:
 
     async def json(self) -> Any:
         """Parse the body as JSON."""
-        return json.loads(await self.buffer())
+        content = await self.buffer()
+        try:
+            return json.loads(content)
+        # Too deeply nested data is invalid too, like in Perl's Mojo::JSON (which allows 512 levels)
+        except (ValueError, RecursionError) as error:
+            raise self._invalid('JSON') from error
 
     async def save(self, path: str | Path) -> None:
         """Save the body to a file, without reading all of it into memory."""
@@ -156,7 +163,11 @@ class Body:
 
     async def yaml(self) -> Any:
         """Parse the body as YAML."""
-        return yaml.safe_load(await self.buffer())
+        content = await self.buffer()
+        try:
+            return yaml.safe_load(content)
+        except (yaml.YAMLError, RecursionError) as error:
+            raise self._invalid('YAML') from error
 
     async def _parse_form(self) -> None:
         # The body can only be read once, so a failed parse fails again, instead of returning a partial form
@@ -180,6 +191,10 @@ class Body:
         except Exception as error:
             self._form_error = error
             raise
+
+    def _invalid(self, kind: str) -> Exception:
+        # Broken bodies are a client error, not a server error
+        return HTTPError(400, f'Invalid {kind}')
 
     def _too_large(self) -> Exception:
         return HTTPError(413, 'Maximum message size exceeded')
@@ -210,7 +225,7 @@ class Body:
         self._consumed = True
 
         limit = self.max_message_size
-        if limit is not None and int(self.get('Content-Length') or 0) > limit:
+        if limit is not None and not self._is_empty and int(self.get('Content-Length') or 0) > limit:
             raise self._too_large()
 
         decompressor = None

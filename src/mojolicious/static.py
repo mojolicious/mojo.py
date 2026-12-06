@@ -15,7 +15,7 @@ from mojolicious.body import CHUNK_SIZE
 if TYPE_CHECKING:
     from mojolicious.context import Context
 
-_RANGE_RE = re.compile(r'^bytes=(\d+)?-(\d+)?')
+_RANGE_RE = re.compile(r'^bytes=(?:(\d+)-(\d*)|-(\d+))')
 _ASSET_RE = re.compile(r'^([^.]+)\.([^.]+)\.(.+)$')
 
 
@@ -68,10 +68,13 @@ class Static:
     def is_fresh(self, ctx: 'Context', *, etag: str | None = None, last_modified: datetime | None = None) -> bool:
         """Set `ETag` and `Last-Modified` headers and check if the client already has a fresh copy of the resource."""
         req, res = ctx.req, ctx.res
+        # Naive values are local time, and must be comparable with the time zone aware request header
+        if last_modified is not None:
+            last_modified = last_modified.astimezone(UTC)
         if etag is not None:
             res.set('ETag', f'"{etag}"')
         if last_modified is not None:
-            res.set('Last-Modified', format_datetime(last_modified.astimezone(UTC), usegmt=True))
+            res.set('Last-Modified', format_datetime(last_modified, usegmt=True))
 
         # Weak comparison, because proxies like nginx turn ETags into weak ones when compressing responses
         if etag is not None and (if_none_match := req.get('If-None-Match')) is not None:
@@ -110,24 +113,21 @@ class Static:
         if self.is_fresh(ctx, etag=f'{int(stat.st_mtime * 1000)}-{length}', last_modified=last_modified):
             return await res.status(304).send()
 
-        # Entire file
-        if (range_header := ctx.req.get('Range')) is None:
+        # Entire file, ranges that cannot be parsed are ignored (RFC 9110)
+        range_header = ctx.req.get('Range')
+        if range_header is None or (match := _RANGE_RE.match(range_header)) is None:
             return await res.status(200).length(length).type(content_type).send(_read_file(file, 0, length))
 
-        # Empty file or invalid range
-        if length == 0 or (match := _RANGE_RE.match(range_header)) is None:
-            return await res.status(416).send()
-        start = int(match.group(1)) if match.group(1) is not None else None
-        end = int(match.group(2)) if match.group(2) is not None else None
-
         # Suffix range for the last bytes of the file
-        if start is None and end is not None:
-            start, end = max(length - end, 0), length - 1
-        start = start or 0
-        if end is None or end >= length:
-            end = length - 1
+        if (suffix := match.group(3)) is not None:
+            start, end = max(length - int(suffix), 0), length - 1
+        else:
+            start = int(match.group(1))
+            end = min(int(match.group(2)), length - 1) if match.group(2) else length - 1
+
+        # Unsatisfiable range, which includes all ranges for empty files
         if start > end:
-            return await res.status(416).send()
+            return await res.status(416).set('Content-Range', f'bytes */{length}').send()
 
         res.status(206).length(end - start + 1).type(content_type).set('Content-Range', f'bytes {start}-{end}/{length}')
         await res.send(_read_file(file, start, end - start + 1))

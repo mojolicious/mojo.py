@@ -15,7 +15,7 @@ from mojolicious.logger import setup_logging
 from mojolicious.request import ServerRequest
 from mojolicious.response import ResponseBody, ServerResponse
 from mojolicious.util import HTTPError, status_message
-from mojolicious.websocket import WebSocket
+from mojolicious.websocket import WebSocket, WebSocketClosed
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -151,6 +151,9 @@ async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> 
         # Dispatch messages to event listeners until the connection is closed
         if (ws := ctx.ws) is not None and ws.has_listeners('message'):
             await ws.listen()
+    # Like a client error, the connection is already closed
+    except WebSocketClosed as error:
+        ctx.log.debug(str(error))
     except Exception as error:
         await ctx.exception(error)
 
@@ -167,6 +170,8 @@ async def _handle_request(app: 'App', ctx: 'Context') -> None:
     except Exception as error:
         if ctx.res.is_sent:
             ctx.log.exception('Exception after response has been sent')
+            # Server-Sent Events would otherwise wait for events that will never be sent
+            ctx.finish_sse()
         else:
             await ctx.exception(error)
 
@@ -278,7 +283,8 @@ class _Inbox:
     def _keep(self, message: Message) -> None:
         if not message.get('more_body', False):
             self._ended = True
-        if not (chunk := message.get('body', b'')):
+        # Nothing after the limit is kept, so the body cannot continue with later chunks (like Perl's Mojo::Message)
+        if self._overflowed or not (chunk := message.get('body', b'')):
             return
         if (limit := self.limit()) is not None and self._kept + len(chunk) > limit:
             self._overflowed = True

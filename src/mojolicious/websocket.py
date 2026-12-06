@@ -62,10 +62,15 @@ class WebSocket(EventEmitter):
             if message['type'] == 'websocket.disconnect':
                 await self._closed(message.get('code', 1005), message.get('reason') or '')
                 continue
-            if (text := message.get('text')) is not None:
-                return json.loads(text) if self.json_mode else text
-            data: bytes = message.get('bytes') or b''
-            return json.loads(data) if self.json_mode else data
+            data: str | bytes = text if (text := message.get('text')) is not None else message.get('bytes') or b''
+            if not self.json_mode:
+                return data
+            try:
+                return json.loads(data)
+            # Broken (or too deeply nested) messages are a client error, not a server error (1007 is for invalid data)
+            except (ValueError, RecursionError):
+                await self.close(1007, 'Invalid JSON')
+                raise WebSocketClosed(1007, 'Invalid JSON') from None
 
     async def send(self, message: Any) -> None:
         """Send a message, strings are sent as text frames and bytes as binary frames, or anything in JSON mode."""

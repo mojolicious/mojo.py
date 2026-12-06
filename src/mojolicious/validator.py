@@ -1,6 +1,7 @@
 """JSON schema and form validation."""
 
 import hmac
+import json
 import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
@@ -11,6 +12,7 @@ from jsonschema.protocols import Validator as SchemaValidator
 from jsonschema.validators import validator_for
 
 from mojolicious.body import Upload
+from mojolicious.cache import Cache
 
 type Value = str | Upload
 type Check = Callable[..., bool]
@@ -110,6 +112,8 @@ class Validator:
         }
     )
     _schemas: dict[str, SchemaValidator] = field(default_factory=dict[str, SchemaValidator], init=False, repr=False)
+    # Inline schemas are usually created in actions, so they would otherwise be compiled for every request (like Ajv)
+    _inline: Cache[SchemaValidator] = field(default_factory=Cache[SchemaValidator], init=False, repr=False)
 
     def add_check(self, name: str, check: Check) -> 'Validator':
         """Register a check, it gets the validation, the field name, the value, and arguments, and returns `True` if
@@ -139,7 +143,7 @@ class Validator:
             if (compiled := self._schemas.get(schema_id)) is None:
                 compiled = self._schemas[schema_id] = self._compile(schema)
         else:
-            compiled = self._compile(schema)
+            compiled = self._compile_inline(schema)
 
         def validate(data: Any) -> ValidatorResult:
             errors = [
@@ -157,6 +161,17 @@ class Validator:
     def validation(self, data: Mapping[str, Sequence[Value]], csrf_token: str | None = None) -> 'Validation':
         """Create a new form validation."""
         return Validation(self, data, csrf_token)
+
+    def _compile_inline(self, schema: Mapping[str, Any]) -> SchemaValidator:
+        try:
+            key = json.dumps(schema, sort_keys=True)
+        # Values that are not JSON cannot be used as cache key
+        except TypeError:
+            return self._compile(schema)
+        if (compiled := self._inline.get(key)) is None:
+            compiled = self._compile(schema)
+            self._inline.set(key, compiled)
+        return compiled
 
     @staticmethod
     def _compile(schema: Mapping[str, Any]) -> SchemaValidator:

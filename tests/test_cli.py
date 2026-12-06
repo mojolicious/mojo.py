@@ -145,6 +145,7 @@ def test_generators(tmp_path, monkeypatch, capsys):
     assert 'ctx.ua' not in (tmp_path / 'lite.py').read_text()
     assert 'secrets = ["' in (tmp_path / 'config.toml').read_text()
     assert (tmp_path / 'controllers' / 'example.py').exists()
+    assert 'MOJO_MODE=production python app.py server' in (tmp_path / 'README.md').read_text()
     assert (tmp_path / 'mojolicious-plugin-greeting' / 'src' / 'greeting' / '__init__.py').exists()
     assert 'packages = ["src/greeting"]' in (tmp_path / 'mojolicious-plugin-greeting' / 'pyproject.toml').read_text()
     compile((tmp_path / 'lite.py').read_text(), 'lite.py', 'exec')

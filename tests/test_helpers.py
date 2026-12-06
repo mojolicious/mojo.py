@@ -2,6 +2,8 @@
 
 import asyncio
 import threading
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +65,15 @@ class TestHelpers:
         assert ctx.is_fresh(etag='abc') is True
         assert ctx.res.headers.get('ETag') == '"abc"'
         assert ctx.inspect({'a': 1}) == "{'a': 1}"
+
+    def test_is_fresh_naive_datetime(self):
+        # Naive values are local time, like when the "Last-Modified" header is generated from them
+        modified = datetime(2026, 1, 1, 12, 0, 0)
+        header = format_datetime(modified.astimezone(UTC), usegmt=True)
+        ctx = App().new_mock_context(headers=[('If-Modified-Since', header)])
+        assert ctx.is_fresh(last_modified=modified) is True
+        assert ctx.res.headers.get('Last-Modified') == header
+        assert ctx.is_fresh(last_modified=modified + timedelta(seconds=1)) is False
 
     def test_timing(self, t):
         t.get_ok('/timing').json_is({'elapsed': True, 'none': None, 'rps': 2.0})

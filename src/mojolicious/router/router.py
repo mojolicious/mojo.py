@@ -148,7 +148,8 @@ class Router(Route):
         if self.cache is None:
             return await self.plot(method, path, websocket=websocket, ctx=ctx)
 
-        key = f'{method}:{path}:{websocket}'
+        # Not a string, the method can come from the query ("_method") and could make keys collide
+        key = (method, path, websocket)
         if (cached := self.cache.get(key)) is not None:
             return cached
         plan = await self.plot(method, path, websocket=websocket, ctx=ctx)

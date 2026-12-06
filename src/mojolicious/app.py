@@ -316,7 +316,8 @@ class App:
         if self._ua is None:
             from mojolicious.user_agent import UserAgent
 
-            self._ua = UserAgent()
+            # Shared by all requests, so cookies from one user's upstream response must not reach another user
+            self._ua = UserAgent(cookies=False)
             # Registered late, so other "app:stop" hooks can still use the user agent
             self.hooks.add_hook('app:stop', self._close_ua)
         return self._ua
@@ -347,29 +348,27 @@ class App:
 
 
 class _NestedHelpers:
-    """Descriptor that gives every context its own namespace of nested helpers."""
+    """Descriptor that gives every context its own namespace of nested helpers, the methods are shared by all contexts
+    and only bound once (like mojo.js)."""
 
     def __init__(self, name: str) -> None:
         self.name = name
-        self.helpers: dict[str, Helper] = {}
+        self.namespace: type[Any] = type(name, (), {'__slots__': ('_ctx',)})
 
     def __get__(self, ctx: Context | None, owner: type) -> Any:
         if ctx is None:
             return self
-        namespace = SimpleNamespace(**{name: _bind(fn, ctx) for name, fn in self.helpers.items()})
+        namespace = self.namespace()
+        namespace._ctx = ctx
         setattr(ctx, self.name, namespace)
         return namespace
 
     def add(self, name: str, fn: Helper) -> None:
-        self.helpers[name] = fn
+        @wraps(fn)
+        def method(namespace: Any, *args: Any, **kwargs: Any) -> Any:
+            return fn(namespace._ctx, *args, **kwargs)
 
-
-def _bind(fn: Helper, ctx: Context) -> Helper:
-    @wraps(fn)
-    def bound(*args: Any, **kwargs: Any) -> Any:
-        return fn(ctx, *args, **kwargs)
-
-    return bound
+        setattr(self.namespace, name, method)
 
 
 def _helper_method(fn: Helper) -> Helper:

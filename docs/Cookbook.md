@@ -29,16 +29,17 @@ $ MOJO_MODE=production python app.py server -l http://*:8080 --workers 4
 ### ASGI Servers
 
 Every application is an ASGI application, so you can also use any ASGI server directly. uvicorn is already installed
-with Mojolicious, other servers need to be installed separately.
+with Mojolicious, other servers need to be installed separately. Don't forget to set `MOJO_MODE=production`, in the
+default `development` mode error pages show stack traces and source code to everyone.
 
 ```
-$ uvicorn app:app --workers 4
+$ MOJO_MODE=production uvicorn app:app --workers 4
 
 $ pip install gunicorn uvicorn-worker
-$ gunicorn -k uvicorn_worker.UvicornWorker -w 4 app:app
+$ MOJO_MODE=production gunicorn -k uvicorn_worker.UvicornWorker -w 4 app:app
 
 $ pip install hypercorn
-$ hypercorn app:app
+$ MOJO_MODE=production hypercorn app:app
 ```
 
 gunicorn supports zero downtime restarts with the `HUP` signal.

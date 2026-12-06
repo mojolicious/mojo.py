@@ -40,6 +40,8 @@ ua = UserAgent(
     max_response_size=16 * 1024 * 1024,
     # Connect timeout in seconds
     connect_timeout=5,
+    # Do not store or send cookies
+    cookies=False,
     # Connect over a UNIX domain socket
     uds='/var/run/app.sock',
     # Inactivity timeout in seconds
@@ -113,6 +115,10 @@ async with UserAgent() as ua:
 ### Cookies
 
 Cookies are stored and sent automatically, for the whole lifetime of the user-agent.
+
+The `app.ua` and `ctx.ua` user-agent is shared by all requests, so it does not keep cookies at all, otherwise cookies
+from one user's upstream response would be sent with requests made for other users. Use your own `UserAgent()` for
+sessions with other sites.
 
 ### WebSockets
 

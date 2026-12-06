@@ -44,6 +44,14 @@ def server():
     async def form(ctx):
         await ctx.render(json=(await ctx.req.form()).to_dict())
 
+    @app.post('/json')
+    async def json_body(ctx):
+        await ctx.render(json=await ctx.req.json())
+
+    @app.post('/yaml')
+    async def yaml_body(ctx):
+        await ctx.render(json=await ctx.req.yaml())
+
     @app.post('/limit')
     async def limit(ctx):
         ctx.req.max_message_size = 4
@@ -118,6 +126,12 @@ class TestCookies:
         cookie = stringify_cookie('a', 'b c', path='/', http_only=True, same_site='lax', max_age=60)
         assert cookie == 'a=b%20c; HttpOnly; Max-Age=60; Path=/; SameSite=Lax'
 
+    def test_quoted_values(self):
+        assert parse_cookie('theme="dark,blue"; s=1') == {'theme': 'dark,blue', 's': '1'}
+        assert parse_cookie('a="x;y"; b="q\\"r"') == {'a': 'x;y', 'b': 'q"r'}
+        assert parse_cookie('=junk; a=b,c=d') == {'a': 'b', 'c': 'd'}
+        assert parse_cookie('a="unterminated; b=c')['b'] == 'c'
+
     def test_cookie_options(self):
         app = App()
         ctx = app.new_mock_context()
@@ -170,6 +184,12 @@ class TestBody:
         content = os.urandom(100_000) + b'x' * 300_000
         body = self.body([gzip.compress(content)], [('Content-Encoding', 'gzip')])
         assert asyncio.run(body.buffer()) == content
+
+    def test_too_deeply_nested(self):
+        for method in ('json', 'yaml'):
+            with pytest.raises(HTTPError) as error:
+                asyncio.run(getattr(self.body([b'[' * 1_000_000], []), method)())
+            assert error.value.status == 400
 
     def test_form_parts_limit(self):
         urlencoded = [('Content-Type', 'application/x-www-form-urlencoded')]
@@ -235,6 +255,13 @@ class TestBody:
         form = self.body([b'a=1&b=%20'], [('Content-Type', 'application/x-www-form-urlencoded')])
         assert asyncio.run(form.form()).to_dict() == {'a': '1', 'b': ' '}
         assert asyncio.run(self.body([b'<p>Hi</p>'], []).html()).at('p').text() == 'Hi'
+
+    def test_invalid_parsers(self):
+        # Broken bodies are a client error, not a server error
+        for method, content in (('json', b'{bad'), ('json', b'\xff'), ('yaml', b'a: [')):
+            with pytest.raises(HTTPError, match='Invalid') as error:
+                asyncio.run(getattr(self.body([content], []), method)())
+            assert error.value.status == 400
 
     def test_upload(self, tmp_path: Path):
         content = (
@@ -306,6 +333,11 @@ class TestRequests:
         assert ServerRequest(method='GET', path='/').userinfo is None
         assert asyncio.run(ServerRequest(method='GET', path='/').text()) == ''
         assert asyncio.run(Body(Headers(), empty_stream()).buffer()) == b''
+
+    def test_invalid_body(self, t):
+        t.post_ok('/json', body=b'{"a":1}').status_is(200).json_is({'a': 1})
+        t.post_ok('/json', body=b'{bad').status_is(400)
+        t.post_ok('/yaml', body=b'a: [').status_is(400)
 
     def test_methods(self, t):
         t.get_ok('/method?_method=PUT').body_is('GET')

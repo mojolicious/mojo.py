@@ -230,8 +230,35 @@ class TestProxy:
             with frontend.test_ua() as t:
                 t.get_ok('/proxy').status_is(201).header_is('X-Backend', 'yes').body_is('Proxied ' * 200)
 
-                # Upstream connections are released even when the response has no body
+                # Upstream connections are released even when the response has no body, which is described by the
+                # upstream headers
                 for _ in range(3):
                     t.head_ok('/proxy').status_is(201).header_is('X-Backend', 'yes').body_is('')
+                    t.header_is('Content-Length', str(len('Proxied ' * 200)))
                 pool = frontend.ua._client._transport._pool  # pyright: ignore[reportAttributeAccessIssue]
                 assert not [connection for connection in pool.connections if not connection.is_idle()]
+
+    def test_proxy_does_not_share_cookies(self):
+        backend = App()
+
+        @backend.get('/login')
+        async def login(ctx):
+            await ctx.res.set_cookie('sid', 'alice', path='/').send('ok')
+
+        @backend.get('/whoami')
+        async def whoami(ctx):
+            await ctx.render(text=ctx.req.cookies.get('sid', 'anonymous'))
+
+        frontend = App()
+
+        with backend.test_ua() as backend_t:
+
+            @frontend.get('/proxy/:target')
+            async def proxy(ctx):
+                await ctx.proxy_get(f'{backend_t.url}/{ctx.stash["target"]}')
+
+            with frontend.test_ua() as t:
+                # The cookie still reaches the client, but app.ua does not keep it for the next user
+                t.get_ok('/proxy/login').status_is(200).header_like('Set-Cookie', r'^sid=alice')
+                t.ua.clear_cookies()
+                t.get_ok('/proxy/whoami').status_is(200).body_is('anonymous')

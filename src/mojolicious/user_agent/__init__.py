@@ -1,6 +1,8 @@
 """HTTP and WebSocket user agent, the only module that uses `httpx2`."""
 
+import asyncio
 import base64
+import http.cookiejar
 import json as _json
 import re
 import ssl
@@ -8,7 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx2
 import wsproto.events
@@ -75,6 +77,7 @@ class UserAgent:
         ca: str | None = None,
         cert: str | None = None,
         connect_timeout: float | None = 10.0,
+        cookies: bool = True,
         insecure: bool = False,
         key: str | None = None,
         max_redirects: int = 0,
@@ -98,6 +101,9 @@ class UserAgent:
             transport=transport,
             verify=verify,
         )
+        if not cookies:
+            # An empty allow-list means nothing is stored or sent (like "cookieJar = null" in mojo.js)
+            self._client.cookies.jar.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
         if client_debug():
             debug_client(self._client)
 
@@ -183,36 +189,43 @@ class UserAgent:
             request_headers['Authorization'] = 'Basic ' + base64.b64encode(options.auth.encode()).decode()
         content: bytes | AsyncIterable[bytes] | None = options.body
         data: dict[str, Any] | None = None
-        files_data: dict[str, tuple[str, bytes] | tuple[str, bytes, str]] | None = None
-        if options.json is not UNSET:
-            content = _json.dumps(options.json).encode()
-            request_headers.setdefault('Content-Type', 'application/json')
-        elif options.yaml is not UNSET:
-            content = _yaml.safe_dump(options.yaml).encode()
-            request_headers.setdefault('Content-Type', 'text/yaml')
-        elif options.files is not None:
-            data = _form_data(options.form)
-            files_data = {name: _file(upload) for name, upload in options.files.items()}
-        elif options.form is not None:
-            data = _form_data(options.form)
-
-        request = self._client.build_request(
-            options.method, options.url, params=_query(options.query), headers=request_headers, content=content,
-            data=data, files=files_data,
-        )  # fmt: skip
-        # Multipart bodies are streams, but the files are already in memory, so they can be sent again for redirects
-        if files_data is not None:
-            await request.aread()
+        files_data: dict[str, tuple[str, bytes | BinaryIO] | tuple[str, bytes | BinaryIO, str]] | None = None
+        handles: list[BinaryIO] = []
         try:
+            if options.json is not UNSET:
+                content = _json.dumps(options.json).encode()
+                request_headers.setdefault('Content-Type', 'application/json')
+            elif options.yaml is not UNSET:
+                content = _yaml.safe_dump(options.yaml).encode()
+                request_headers.setdefault('Content-Type', 'text/yaml')
+            elif options.files is not None:
+                data = _form_data(options.form)
+                files_data = {name: await _file(upload, handles) for name, upload in options.files.items()}
+            elif options.form is not None:
+                data = _form_data(options.form)
+
+            # Streamed content cannot be sent again for redirects, but files can, httpx2 rewinds them for every attempt
+            # (like Perl's Mojo::Asset::File)
+            replay: dict[str, Any] | None = None
+            if not isinstance(content, AsyncIterable):
+                replay = {'content': content, 'data': data, 'files': files_data}
+            request = self._client.build_request(
+                options.method, options.url, params=_query(options.query), headers=request_headers, content=content,
+                data=data, files=files_data,
+            )  # fmt: skip
             response = await self._client.send(request, stream=True)
             for _ in range(self.max_redirects):
-                if (redirect := _redirect(request, response)) is None:
+                if (redirect := _redirect(request, response, replay)) is None:
                     break
                 await response.aclose()
                 request = self._client.build_request(**redirect)
                 response = await self._client.send(request, stream=True)
         except httpx2.HTTPError as error:
             raise UserAgentError(str(error)) from error
+        finally:
+            # The request has been sent completely once the response headers have arrived
+            for handle in handles:
+                handle.close()
 
         res = UserAgentResponse(response)
         res.max_message_size = self.max_response_size
@@ -306,7 +319,9 @@ class _ClientWebSocket(WebSocket):
             await self._session.send_text(message['text'])
 
 
-def _redirect(request: httpx2.Request, response: httpx2.Response) -> dict[str, Any] | None:
+def _redirect(
+    request: httpx2.Request, response: httpx2.Response, replay: dict[str, Any] | None
+) -> dict[str, Any] | None:
     """Build the follow-up request for a redirect, `301`, `302` and `303` turn into `GET` without a body, while `307`
     and `308` repeat the request (unless the body was streamed), and credentials are never forwarded."""
     status = response.status_code
@@ -318,11 +333,9 @@ def _redirect(request: httpx2.Request, response: httpx2.Response) -> dict[str, A
     url = response.url.join(location)
     if status in (307, 308):
         # Streamed content cannot be sent again, like in Perl's Mojo::UserAgent::Transactor
-        try:
-            content = request.content
-        except httpx2.RequestNotRead:
+        if replay is None:
             return None
-        return {'method': request.method, 'url': url, 'headers': headers, 'content': content}
+        return {'method': request.method, 'url': url, 'headers': headers, **replay}
     for name in [name for name in headers if name.lower().startswith('content-')]:
         headers.pop(name)
     return {'method': 'HEAD' if request.method == 'HEAD' else 'GET', 'url': url, 'headers': headers}
@@ -340,8 +353,16 @@ def _verify(ca: str | None, cert: str | None, key: str | None, insecure: bool) -
     return context
 
 
-def _file(upload: FileUpload) -> tuple[str, bytes] | tuple[str, bytes, str]:
-    return (upload.name, upload.read_bytes()) if isinstance(upload, Path) else upload
+async def _file(
+    upload: FileUpload, handles: list[BinaryIO]
+) -> tuple[str, bytes | BinaryIO] | tuple[str, bytes | BinaryIO, str]:
+    if not isinstance(upload, Path):
+        return upload
+    # Streamed from disk instead of being read into memory, closed by the caller once the request has been sent.
+    # shortcut: httpx2 reads 64KiB chunks with blocking calls in the event loop, use a thread if that ever matters
+    handle = await asyncio.to_thread(upload.open, 'rb')
+    handles.append(handle)
+    return upload.name, handle
 
 
 def _form_data(form: Query | None) -> dict[str, Any] | None:
