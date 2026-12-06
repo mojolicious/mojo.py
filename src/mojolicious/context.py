@@ -5,7 +5,7 @@ import contextlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlencode
 
 from markupsafe import Markup
@@ -356,9 +356,16 @@ class Context(EventEmitter):
         **values: Any,
     ) -> str:
         """Generate a URL like `url_for` and preserve the current query parameters, use `None` to remove one."""
-        merged = {**self.req.query.to_dict(), **(query or {})}
-        merged = {name: value for name, value in merged.items() if value is not None}
-        return self.url_for(target, absolute=absolute, fragment=fragment, query=merged, **values)
+        # Params, so repeated values like "?tag=a&tag=b" are kept
+        params = Params(self.req.query)
+        for name, value in (query or {}).items():
+            params.remove(name)
+            if value is None:
+                continue
+            items: list[Any] = list(cast(list[Any], value)) if isinstance(value, list | tuple) else [value]
+            for item in items:
+                params.append(name, str(item))
+        return self.url_for(target, absolute=absolute, fragment=fragment, query=params, **values)
 
     async def validation(self) -> 'Validation':
         """Validate form and query parameters. For CSRF protection the token can also be sent with an `X-CSRF-Token`

@@ -161,6 +161,22 @@ class TestTemplates:
         with pytest.raises(TemplateNotFound, match=r'outside\.html\.jinja'):
             asyncio.run(engine.render(ctx, RenderOptions(view_path=Path('/outside.html.jinja'))))
 
+    def test_jinja_reload(self, tmp_path: Path):
+        (tmp_path / 'views').mkdir()
+        view = tmp_path / 'views' / 'page.html.jinja'
+        view.write_text('First')
+        app = App(home=tmp_path, mode='production')
+        ctx = app.new_mock_context()
+        assert asyncio.run(ctx.render_to_string('page')) == 'First'
+
+        # Changed views are only picked up in development mode
+        view.write_text('Second')
+        stat = view.stat()
+        os.utime(view, (stat.st_atime, stat.st_mtime + 10))
+        assert asyncio.run(ctx.render_to_string('page')) == 'First'
+        app.mode = 'development'
+        assert asyncio.run(ctx.render_to_string('page')) == 'Second'
+
 
 class TestExceptions:
     def test_custom_exception_and_not_found_views(self, tmp_path: Path):

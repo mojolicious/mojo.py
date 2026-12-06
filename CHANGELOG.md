@@ -3,6 +3,13 @@
 
 ## v0.0.3 (unreleased)
 
+### Bug Fixes
+
+  * Fixed broken `multipart/form-data` request bodies resulting in a `500` server error, they now result in a `400`.
+  * Fixed `ctx.url_with()` dropping repeated query parameters, like the first value of `?tag=a&tag=b`. Replaced
+    parameters are now appended at the end, like in Perl.
+  * Fixed Jinja views being checked for changes on every render outside of development mode.
+
 ## v0.0.2 (2026-12-05)
 
 ### Features

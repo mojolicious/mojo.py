@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl
 
 import yaml
+from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from mojolicious.headers import Headers
@@ -261,10 +262,13 @@ class _MultipartReader:
             async for chunk in stream:
                 parser.write(chunk)
             parser.finalize()
-        except BaseException:
+        except BaseException as error:
             # The upload in progress is not part of the body yet, so closing the body would not release it
             if self._upload is not None:
                 self._upload.close()
+            # Broken bodies are a client error, not a server error
+            if isinstance(error, MultipartParseError):
+                raise HTTPError(400, str(error)) from error
             raise
 
     def _on_part_begin(self) -> None:

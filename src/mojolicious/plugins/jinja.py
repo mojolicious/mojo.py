@@ -42,6 +42,8 @@ class JinjaEngine:
 
     async def render(self, ctx: 'Context', options: RenderOptions) -> str:
         """Render an inline template or a view file."""
+        # Only development needs to check view files for changes on every render, the mode can change at any time
+        self.env.auto_reload = ctx.app.mode == 'development'
         if options.inline is not None:
             if (template := self._inline.get(options.inline)) is None:
                 template = self.env.from_string(options.inline)

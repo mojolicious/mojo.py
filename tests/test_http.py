@@ -196,6 +196,12 @@ class TestBody:
         # Uploads parsed before the limit was reached are still released with the body
         asyncio.run(body.close())
 
+    def test_broken_multipart(self):
+        body = self.body([b'--x\r\ngarbage'], [('Content-Type', 'multipart/form-data; boundary=b')])
+        with pytest.raises(HTTPError, match='Expected boundary character') as error:
+            asyncio.run(body.form())
+        assert error.value.status == 400
+
     def test_upload_too_large(self):
         # The upload in progress already went to a temporary file on disk, it must be closed right away
         head = b'--b\r\nContent-Disposition: form-data; name="f"; filename="f"\r\n\r\n'

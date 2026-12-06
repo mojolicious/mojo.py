@@ -499,6 +499,9 @@ def test_mock_context():
     assert ctx.url_for('user', id=3) == '/user/3'
     assert ctx.url_for('/foo', query={'a': 'b'}, fragment='c') == '/foo?a=b#c'
     assert ctx.url_with('/x', query={'a': 'b'}) == '/x?bar=baz&a=b'
+    ctx = app.new_mock_context(path='/foo?tag=a&tag=b&page=1')
+    assert ctx.url_with('/x', query={'page': 2}) == '/x?tag=a&tag=b&page=2'
+    assert ctx.url_with('/x', query={'tag': None, 'c': ['d', 'e']}) == '/x?page=1&c=d&c=e'
     assert ctx.greeting('test') == 'Hello test!'
     assert re.fullmatch(r'\d+-[0-9a-z]{6}', ctx.req.request_id)
     assert asyncio.run(ctx.tags.link_to('welcome', 'Example')) == '<a href="/example">Example</a>'
