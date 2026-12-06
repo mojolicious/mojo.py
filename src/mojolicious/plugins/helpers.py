@@ -18,6 +18,7 @@ from mojolicious.validator import mask_csrf_token
 if TYPE_CHECKING:
     from mojolicious.app import App
     from mojolicious.context import Context
+    from mojolicious.response import CookieOptions
     from mojolicious.router import Route
     from mojolicious.user_agent import RequestKwargs
 
@@ -171,12 +172,23 @@ async def http_exception(ctx: 'Context', error: BaseException) -> bool:
             return await ctx.html_exception(error)
 
 
-async def include(ctx: 'Context', view: str, **options: Any) -> Markup:
+async def include(
+    ctx: 'Context',
+    view: str,
+    /,
+    *,
+    format: str | None = None,
+    variant: str | None = None,
+    layout: str | None = None,
+    engine: str | None = None,
+    **stash: Any,
+) -> Markup:
     """Render a partial view, stash values can be passed as keyword arguments.
 
     >>> {{ include('partials/menu', active='home') }}
     """
-    return await ctx.render_to_string(view, **options) or Markup('')
+    rendered = await ctx.render_to_string(view, format=format, variant=variant, layout=layout, engine=engine, **stash)
+    return rendered or Markup('')
 
 
 def inspect(ctx: 'Context', value: Any) -> str:
@@ -289,7 +301,7 @@ def timing_server_timing(
     ctx.res.append('Server-Timing', value)
 
 
-def set_signed_cookie(ctx: 'Context', name: str, value: str, **options: Any) -> None:
+def set_signed_cookie(ctx: 'Context', name: str, value: str, **options: Unpack['CookieOptions']) -> None:
     """Set a cookie signed with the first of the application secrets, options are the same as for
     `ctx.res.set_cookie()`.
 

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import partial, wraps
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, Any, Concatenate, overload
 
 from mojolicious.cli import CLI
 from mojolicious.context import Context
@@ -89,7 +89,7 @@ class App:
         self._context_class: type[Context] = type('Context', (Context,), {})
         self._helpers: list[str] = []
         self._is_warm = False
-        self._middleware: list[tuple[Callable[..., ASGIApp], dict[str, Any]]] = []
+        self._middleware: list[tuple[Callable[..., ASGIApp], tuple[Any, ...], dict[str, Any]]] = []
         self._asgi: ASGIApp | None = None
         self._ua: UserAgent | None = None
 
@@ -109,8 +109,8 @@ class App:
 
             asgi = partial(handle, self)
             # The first middleware is the outermost, so it sees requests first, like with Plack::Builder in Perl
-            for middleware, options in reversed(self._middleware):
-                asgi = middleware(asgi, **options)
+            for middleware, args, options in reversed(self._middleware):
+                asgi = middleware(asgi, *args, **options)
             self._asgi = asgi
         await asgi(scope, receive, send)
 
@@ -212,14 +212,16 @@ class App:
 
         return decorator
 
-    def middleware(self, middleware: Callable[..., 'ASGIApp'], /, **options: Any) -> None:
+    def middleware[**P](
+        self, middleware: Callable[Concatenate[Any, P], 'ASGIApp'], /, *args: P.args, **options: P.kwargs
+    ) -> None:
         """Wrap the application with ASGI middleware, which gets the application and options, and works with all
         commands, tests, and ASGI servers. The first middleware added is the outermost.
 
         >>> from starlette.middleware.cors import CORSMiddleware
         >>> app.middleware(CORSMiddleware, allow_origins=['https://example.com'])
         """
-        self._middleware.append((middleware, options))
+        self._middleware.append((middleware, args, options))
         self._asgi = None
 
     def new_context(self, req: ServerRequest, res: ServerResponse) -> Context:
@@ -267,13 +269,13 @@ class App:
         """Generate a route matching only `PATCH` requests."""
         return self.router.patch(*args, **constraints)
 
-    def plugin[T](self, plugin: Callable[..., T], /, **options: Any) -> T:
+    def plugin[**P, T](self, plugin: Callable[Concatenate['App', P], T], /, *args: P.args, **options: P.kwargs) -> T:
         """Register a plugin, which is a function that gets the application and options.
 
         >>> app.plugin(toml_config)
         >>> app.plugin(mount, app=blog, path='/blog')
         """
-        return plugin(self, **options)
+        return plugin(self, *args, **options)
 
     def post(self, *args: RouteArg, **constraints: PlaceholderType) -> Route:
         """Generate a route matching only `POST` requests."""

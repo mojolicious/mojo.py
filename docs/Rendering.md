@@ -360,7 +360,7 @@ async def teapot(ctx):
 | `csrf_token()` | Masked CSRF token for the current session, also accepted in an `X-CSRF-Token` header |
 | `current_route()` | Name of the current route |
 | `exception(error)` | Render an exception response |
-| `include(view, **stash)` | Render a partial view |
+| `include(view, format=None, variant=None, layout=None, engine=None, **stash)` | Render a partial view |
 | `inspect(value)` | Pretty print a value |
 | `is_fresh(etag=, last_modified=)` | Conditional GET |
 | `not_found()` | Render a not found response |

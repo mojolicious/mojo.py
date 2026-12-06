@@ -3,10 +3,10 @@
 import asyncio
 import contextlib
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Concatenate, cast
 from urllib.parse import quote, urlencode
 
 from markupsafe import Markup
@@ -19,6 +19,8 @@ from mojolicious.util import HTTPError, content_disposition, maybe_await
 
 if TYPE_CHECKING:
     from mojolicious.app import App
+    from mojolicious.plugins import helpers as _helpers
+    from mojolicious.plugins import tags as _tags
     from mojolicious.request import ServerRequest
     from mojolicious.response import ServerResponse
     from mojolicious.router import Plan
@@ -27,6 +29,54 @@ if TYPE_CHECKING:
     from mojolicious.websocket import WebSocket
 
 type ResponseHandler = Callable[['Context'], Any] | Mapping[str, Any]
+
+if TYPE_CHECKING:
+    type _FieldHelper = Callable[Concatenate[str, ...], Awaitable[Markup]]
+
+    def _bound[**P, R](fn: Callable[Concatenate[Any, P], R]) -> Callable[P, R]:
+        """Signature of a helper function without the context argument."""
+        ...
+
+    class _TimingHelpers:
+        begin = staticmethod(_bound(_helpers.timing_begin))
+        elapsed = staticmethod(_bound(_helpers.timing_elapsed))
+        rps = staticmethod(_bound(_helpers.timing_rps))
+        server_timing = staticmethod(_bound(_helpers.timing_server_timing))
+
+    class _TagHelpers:
+        asset = staticmethod(_bound(_tags.asset))
+        button_to = staticmethod(_bound(_tags.button_to))
+        check_box = staticmethod(_bound(_tags.check_box))
+        csrf_field = staticmethod(_bound(_tags.csrf_field))
+        favicon = staticmethod(_bound(_tags.favicon))
+        file_field = staticmethod(_bound(_tags.file_field))
+        form_for = staticmethod(_bound(_tags.form_for))
+        hidden_field = staticmethod(_bound(_tags.hidden_field))
+        image = staticmethod(_bound(_tags.image))
+        input = staticmethod(_bound(_tags.input_))
+        label_for = staticmethod(_bound(_tags.label_for))
+        link_to = staticmethod(_bound(_tags.link_to))
+        password_field = staticmethod(_bound(_tags.password_field))
+        radio_button = staticmethod(_bound(_tags.radio_button))
+        script = staticmethod(_bound(_tags.script))
+        select_field = staticmethod(_bound(_tags.select_field))
+        style = staticmethod(_bound(_tags.style))
+        submit_button = staticmethod(_bound(_tags.submit_button))
+        tag_with_error = staticmethod(_bound(_tags.tag_with_error))
+        text_area = staticmethod(_bound(_tags.text_area))
+        color_field: _FieldHelper
+        date_field: _FieldHelper
+        datetime_field: _FieldHelper
+        email_field: _FieldHelper
+        month_field: _FieldHelper
+        number_field: _FieldHelper
+        range_field: _FieldHelper
+        search_field: _FieldHelper
+        tel_field: _FieldHelper
+        text_field: _FieldHelper
+        time_field: _FieldHelper
+        url_field: _FieldHelper
+        week_field: _FieldHelper
 
 
 class Content(dict[str, Markup]):
@@ -74,7 +124,32 @@ class Context:
         self._ws: WebSocket | None = None
 
     if TYPE_CHECKING:
-        # Helpers are added at runtime, so type checkers need to know that any attribute may exist
+        # Default helpers are registered at runtime and can be replaced by plugins, replacements keep these signatures
+        csrf_token = _helpers.csrf_token
+        current_route = _helpers.current_route
+        exception = _helpers.exception
+        html_exception = _helpers.html_exception
+        html_not_found = _helpers.html_not_found
+        http_exception = _helpers.http_exception
+        include = _helpers.include
+        inspect = _helpers.inspect
+        is_fresh = _helpers.is_fresh
+        json_exception = _helpers.json_exception
+        json_not_found = _helpers.json_not_found
+        not_found = _helpers.not_found
+        proxy_get = _helpers.proxy_get
+        proxy_post = _helpers.proxy_post
+        proxy_request = _helpers.proxy_request
+        set_signed_cookie = _helpers.set_signed_cookie
+        signed_cookie = _helpers.signed_cookie
+        tag = _tags.tag
+        txt_exception = _helpers.txt_exception
+        txt_not_found = _helpers.txt_not_found
+        websocket_exception = _helpers.websocket_exception
+        tags: _TagHelpers
+        timing: _TimingHelpers
+
+        # Custom helpers are unknown to type checkers, so any attribute may exist
         def __getattr__(self, name: str) -> Any: ...
 
     async def accept(self, *, json: bool = False, protocol: str | None = None) -> 'WebSocket':
@@ -237,15 +312,35 @@ class Context:
             raise LookupError('Nothing could be rendered')
         return await app.renderer.respond(self, result, options.status)
 
-    async def render_to_string(self, view: str | None = None, /, **options: Any) -> Markup | None:
+    async def render_to_string(
+        self,
+        view: str | None = None,
+        /,
+        *,
+        text: str | None = None,
+        json: Any = UNSET,
+        yaml: Any = UNSET,
+        data: bytes | None = None,
+        inline: str | None = None,
+        inline_layout: str | None = None,
+        layout: str | None = None,
+        format: str | None = None,
+        variant: str | None = None,
+        engine: str | None = None,
+        pretty: bool = False,
+        **stash: Any,
+    ) -> Markup | None:
         """Render content to a string instead of sending a response, additional stash values are only visible
         during rendering."""
-        values = {name: options.pop(name) for name in list(options) if name not in RenderOptions.__dataclass_fields__}
+        options = RenderOptions(
+            text=text, json=json, yaml=yaml, data=data, inline=inline, inline_layout=inline_layout, view=view,
+            layout=layout, format=format, variant=variant, engine=engine, pretty=pretty,
+        )  # fmt: skip
         missing = object()
-        previous = {name: self.stash.get(name, missing) for name in values}
-        self.stash.update(values)
+        previous = {name: self.stash.get(name, missing) for name in stash}
+        self.stash.update(stash)
         try:
-            result = await self.app.renderer.render(self, RenderOptions(view=view, **options))
+            result = await self.app.renderer.render(self, options)
         finally:
             for name, value in previous.items():
                 if value is missing:

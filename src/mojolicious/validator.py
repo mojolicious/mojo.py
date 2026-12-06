@@ -6,7 +6,7 @@ import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from jsonschema.protocols import Validator as SchemaValidator
 from jsonschema.validators import validator_for
@@ -17,6 +17,9 @@ from mojolicious.cache import Cache
 type Value = str | Upload
 type Check = Callable[..., bool]
 type Filter = Callable[[Value], Value | list[Value] | None]
+# Built-in names are listed for completion, custom ones can be added to the validator
+type CheckName = Literal['equal_to', 'in', 'like', 'num', 'size', 'upload'] | str
+type FilterName = Literal['comma_separated', 'not_empty', 'trim'] | str
 
 
 @dataclass(slots=True, frozen=True)
@@ -200,7 +203,7 @@ class Validation:
         self.validator = validator
         self._errors: dict[str, list[Any]] = {}
 
-    def check(self, check: str, *args: Any) -> 'Validation':
+    def check(self, check: CheckName, *args: Any) -> 'Validation':
         """Apply a check to the current field."""
         name = self.topic
         if name is None or name in self._errors or name not in self.output:
@@ -267,7 +270,7 @@ class Validation:
         """Value needs to be an integer, optionally within a range."""
         return self.check('num', minimum, maximum)
 
-    def optional(self, name: str, *filters: str) -> 'Validation':
+    def optional(self, name: str, *filters: FilterName) -> 'Validation':
         """Select an optional field for validation, filters are applied to the values first."""
         self.topic = name
         values = list(self.input.get(name, []))
@@ -294,7 +297,7 @@ class Validation:
         """Names of all fields that passed validation."""
         return sorted(name for name in self.output if name not in self._errors)
 
-    def required(self, name: str, *filters: str) -> 'Validation':
+    def required(self, name: str, *filters: FilterName) -> 'Validation':
         """Select a required field for validation, filters are applied to the values first."""
         self.optional(name, *filters)
         if name not in self.output:

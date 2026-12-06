@@ -387,6 +387,41 @@ def alias_plugin(app, /, *, name='greet'):
 app.plugin(alias_plugin, name='hello')
 ```
 
+The default helpers are fully typed, and plugins replacing them need to keep the same signatures. Helpers added by
+plugins are unknown to type checkers, but a plugin can describe them with a `Protocol`, which applications combine with
+the context class for their type annotations.
+
+```python
+from typing import TYPE_CHECKING, Protocol
+
+import mojolicious
+
+
+# In the plugin
+class AuthHelpers(Protocol):
+    async def current_user(self) -> str | None: ...
+
+
+def auth_plugin(app):
+    @app.helper
+    async def current_user(ctx):
+        return ctx.session.get('user')
+
+
+# In the application, only for type checkers, the actual context class stays the same
+if TYPE_CHECKING:
+
+    class Context(mojolicious.Context, AuthHelpers): ...
+
+
+app.plugin(auth_plugin)
+
+
+@app.get('/whoami')
+async def whoami(ctx: 'Context'):
+    await ctx.render(text=await ctx.current_user() or 'Anonymous')
+```
+
 Generate a plugin distribution with `mojolicious create-plugin mojolicious-plugin-myplugin`.
 
 ### Commands

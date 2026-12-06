@@ -1,6 +1,8 @@
 """Helpers, tag helpers, and hooks."""
 
+import ast
 import asyncio
+import inspect
 import threading
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -9,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from mojolicious import App, Markup, UserAgent
+from mojolicious import App, Markup, UserAgent, context
 from mojolicious.hooks import Hooks
+from mojolicious.response import CookieOptions, ServerResponse
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
 
@@ -231,7 +234,39 @@ class TestHooks:
         with pytest.raises(ValueError, match='Unknown hook "send:befor"'):
             App().hook('send:befor')(print)  # pyright: ignore[reportArgumentType]
         with pytest.raises(ValueError, match='Unknown hook "response"'):
-            UserAgent().add_hook('response', lambda ua, options: None)  # pyright: ignore[reportArgumentType]
+            UserAgent().add_hook('response', lambda ua, options: None)  # pyright: ignore[reportCallIssue, reportArgumentType]
 
     def test_warmup_hook(self, t):
         assert t.app.models.events.count('warmup') == 1
+
+
+def _declared_names(body: list[ast.stmt]) -> set[str]:
+    names: set[str] = set()
+    for stmt in body:
+        if isinstance(stmt, ast.Assign):
+            names.update(target.id for target in stmt.targets if isinstance(target, ast.Name))
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            names.add(stmt.target.id)
+    return names
+
+
+def test_typed_helpers_match_registered():
+    """The helper signatures declared for type checkers cover exactly the default helpers."""
+    classes = {
+        node.name: node for node in ast.walk(ast.parse(inspect.getsource(context))) if isinstance(node, ast.ClassDef)
+    }
+    type_checking = next(
+        stmt
+        for stmt in classes['Context'].body
+        if isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == 'TYPE_CHECKING'
+    )
+    ctx = App().new_mock_context()
+    assert _declared_names(type_checking.body) == set(ctx.app.helpers)
+    for stub, namespace in (('_TagHelpers', ctx.tags), ('_TimingHelpers', ctx.timing)):
+        assert _declared_names(classes[stub].body) == {name for name in dir(namespace) if not name.startswith('_')}
+
+
+def test_cookie_options_match_signature():
+    """The typed cookie options stay in sync with the actual signature."""
+    params = inspect.signature(ServerResponse.set_cookie).parameters.values()
+    assert set(CookieOptions.__annotations__) == {p.name for p in params if p.kind == p.KEYWORD_ONLY}

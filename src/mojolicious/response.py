@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterable, Awaitable, Callable
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from mojolicious.cookie import SameSite, stringify_cookie
 from mojolicious.headers import Headers
@@ -15,6 +15,19 @@ type ResponseBody = str | bytes | AsyncIterable[bytes] | None
 type Sender = Callable[['ServerResponse', ResponseBody], Awaitable[None]]
 # Accept a WebSocket handshake with JSON mode and subprotocol
 type Upgrade = Callable[[bool, str | None], Awaitable['WebSocket']]
+
+
+class CookieOptions(TypedDict, total=False):
+    """Keyword arguments for `ServerResponse.set_cookie()`."""
+
+    domain: str | None
+    expires: datetime | None
+    http_only: bool
+    max_age: int | None
+    path: str | None
+    partitioned: bool
+    same_site: SameSite | None
+    secure: bool
 
 
 class ServerResponse:

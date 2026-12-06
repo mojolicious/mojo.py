@@ -9,6 +9,11 @@
     disconnected.
   * Added `[]` access to `Headers` and `Params`, like `ctx.req.headers['Accept']` and `ctx.req.query['page']`.
   * Added type checked options for the request methods of `UserAgent` and `TestUserAgent`.
+  * Added type annotations for all default helpers, so IDEs can complete them, and plugins replacing helpers know the
+    signatures to keep.
+  * Added type checked options for `app.plugin()`, `app.middleware()`, `ctx.set_signed_cookie()`,
+    `ctx.render_to_string()`, and `include()`, as well as typed built-in conditions, validation checks and filters,
+    and user agent hooks.
 
 ### Incompatible Changes
 

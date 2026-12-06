@@ -6,11 +6,11 @@ import http.cookiejar
 import json as _json
 import re
 import ssl
-from collections.abc import AsyncGenerator, AsyncIterable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO, TypedDict, Unpack
+from typing import Any, BinaryIO, Literal, TypedDict, Unpack, overload
 
 import httpx2
 import wsproto.events
@@ -141,7 +141,13 @@ class UserAgent:
         """Close all connections."""
         await self._client.aclose()
 
-    def add_hook(self, name: UserAgentHook, fn: Any) -> None:
+    @overload
+    def add_hook(self, name: Literal['request'], fn: Callable[['UserAgent', RequestOptions], Any]) -> None: ...
+
+    @overload
+    def add_hook(self, name: Literal['websocket'], fn: Callable[['UserAgent', WebSocketOptions], Any]) -> None: ...
+
+    def add_hook(self, name: UserAgentHook, fn: Callable[['UserAgent', Any], Any]) -> None:
         """Add a `request` or `websocket` hook, it gets the user agent and the options, which it can modify."""
         self.hooks.add_hook(name, fn)
 

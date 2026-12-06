@@ -214,6 +214,7 @@ class TestCookbook:
             t.get_ok('/secret').header_is('X-Powered-By', 'Mojolicious')
             t.get_ok('/secret', auth='Bender:rocks').status_is(200).body_is('Hello Bender!')
             t.get_ok('/').status_is(200).body_is('Hello!')
+            t.get_ok('/whoami').status_is(200).body_is('Anonymous')
 
             t.get_ok('/api/notes/1').status_is(404).json_is('Note not found', '/error')
             t.put_ok('/api/notes/1', json={'title': 'Mojo'}).status_is(200).json_is({'saved': '1'})

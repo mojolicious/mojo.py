@@ -1,7 +1,7 @@
 """Route tree."""
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -149,12 +149,21 @@ class Route:
         parts = [route.pattern.render(values, is_endpoint=route.is_endpoint) for route in branch[:-1]]
         return ''.join(reversed(parts))
 
-    def requires(self, **conditions: Any) -> 'Route':
+    def requires(
+        self,
+        *,
+        agent: str | re.Pattern[str] | None = None,
+        headers: Mapping[str, str | re.Pattern[str]] | None = None,
+        host: str | re.Pattern[str] | None = None,
+        **conditions: Any,
+    ) -> 'Route':
         """Add conditions the route requires to match, this disables the routing cache. Unknown conditions raise
         `LookupError`.
 
         >>> r.get('/').requires(host=re.compile(r'example\\.com'), agent=r'Firefox').to('example#index')
         """
+        builtin = {'agent': agent, 'headers': headers, 'host': host}
+        conditions = {**{name: value for name, value in builtin.items() if value is not None}, **conditions}
         for name, requirement in conditions.items():
             if self.root is not None and name not in self.root.conditions:
                 raise LookupError(f'Condition "{name}" does not exist')
