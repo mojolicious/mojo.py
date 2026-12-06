@@ -66,6 +66,11 @@ def test_routes(app, capsys):
     app.start('routes', '-v')
     assert capsys.readouterr().out.splitlines()[1].split()[-1] == '/admin'
 
+    # Internal group names are not shown
+    app.get('/user/<id:num>', ext=['json'])
+    app.start('routes', '-v')
+    assert capsys.readouterr().out.splitlines()[-1].split()[-1] == r'/user/([0-9]+)/?\.(json)$'
+
 
 def test_eval(app, capsys):
     app.start('eval', '-v', 'x = 21\nx * 2')

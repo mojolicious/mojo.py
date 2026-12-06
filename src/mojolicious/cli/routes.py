@@ -31,7 +31,6 @@ def _walk(routes: list['Route'], depth: int, rows: list[list[str]], verbose: boo
             methods += ' (WebSocket)'
         row = [pattern, methods, route.custom_name or route.default_name or '']
         if verbose:
-            route.pattern.match('/', is_endpoint=route.is_endpoint)
-            row.append(route.pattern.regex.pattern if route.pattern.regex is not None else '')
+            row.append(route.pattern.describe(is_endpoint=route.is_endpoint))
         rows.append(row)
         _walk(route.children, depth + 1, rows, verbose)

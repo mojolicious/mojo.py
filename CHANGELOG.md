@@ -3,6 +3,15 @@
 
 ## v0.0.3 (unreleased)
 
+### Features
+
+  * Added `app.middleware()` to wrap applications with ASGI middleware, which works with all commands, tests, and ASGI
+    servers.
+  * Added `mojolicious.asgi.Lifespan`, to start Mojolicious applications mounted into other frameworks.
+  * Added `Pattern.describe()`, the `routes` command and the debug page use it to show regular expressions.
+  * Added ASGI recipes to the Cookbook, for middleware, mounting ASGI and WSGI applications, and embedding into other
+    frameworks, and a recipe for proxies.
+
 ### Bug Fixes
 
   * Fixed broken `multipart/form-data` request bodies resulting in a `500` server error, they now result in a `400`.

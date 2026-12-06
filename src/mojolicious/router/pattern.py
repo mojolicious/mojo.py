@@ -52,6 +52,12 @@ class Pattern:
     def __post_init__(self) -> None:
         self.parse(self.unparsed)
 
+    def describe(self, *, is_endpoint: bool) -> str:
+        """Regular expression the pattern compiles to, without the names of the internal groups, for humans."""
+        if self.regex is None:
+            self.regex = self._compile(is_endpoint)
+        return re.sub(r'\(\?P<(?:p\d+|ext)>', '(', self.regex.pattern)
+
     def match(self, path: str, *, is_endpoint: bool) -> dict[str, Any] | None:
         """Match the whole path and return the captured placeholder values."""
         result = self.match_partial(path, is_endpoint=is_endpoint)
@@ -151,11 +157,12 @@ class Pattern:
 
     @staticmethod
     def _compile_type(value: PlaceholderType) -> str:
+        # Always used inside a named group, so alternatives need no group of their own
         if isinstance(value, re.Pattern):
-            return f'(?:{value.pattern})'
+            return value.pattern
         if isinstance(value, str):
-            return f'(?:{value})'
-        return '(?:' + '|'.join(re.escape(alternative) for alternative in sorted(value, reverse=True)) + ')'
+            return value
+        return '|'.join(re.escape(alternative) for alternative in sorted(value, reverse=True))
 
     def _tokenize(self) -> None:
         in_name = False

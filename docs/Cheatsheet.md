@@ -30,6 +30,7 @@ app.hook('dispatch:before')
 app.on_start
 app.on_stop
 app.plugin(plugin, **options)
+app.middleware(middleware, **options)
 app.decorate_context('name', value)
 
 # Components

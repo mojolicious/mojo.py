@@ -205,9 +205,12 @@ class TestGrowing:
 
 class TestCookbook:
     def test_recipes(self, capsys):
-        app = app_from_docs('Cookbook.md', skip=('toml_config',))
+        # Recipes for other frameworks and monitoring tools need packages that are not installed
+        skip = ('toml_config', 'starlette', 'sentry', 'fastapi', 'flask')
+        app = app_from_docs('Cookbook.md', skip=skip)
         with app.test_ua() as t:
             t.get_ok('/secret').status_is(401).header_is('WWW-Authenticate', 'Basic')
+            t.get_ok('/secret').header_is('X-Powered-By', 'Mojolicious')
             t.get_ok('/secret', auth='Bender:rocks').status_is(200).body_is('Hello Bender!')
             t.get_ok('/').status_is(200).body_is('Hello!')
 

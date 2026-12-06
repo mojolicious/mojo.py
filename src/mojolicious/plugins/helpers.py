@@ -333,14 +333,13 @@ def _route_rows(routes: list['Route'], depth: int = 0) -> list[RouteRow]:
     for route in routes:
         pattern = route.pattern
         unparsed = pattern.unparsed or '/'
-        pattern.match('/', is_endpoint=route.is_endpoint)
         rows.append(
             RouteRow(
                 pattern='  ' * depth + ('+' if depth > 0 else '') + unparsed,
                 methods=', '.join(route.methods) or '*',
                 name=route.custom_name or route.default_name,
                 custom_name=route.custom_name is not None,
-                regex=pattern.regex.pattern if pattern.regex is not None else '',
+                regex=pattern.describe(is_endpoint=route.is_endpoint),
             )
         )
         rows.extend(_route_rows(route.children, depth + 1))

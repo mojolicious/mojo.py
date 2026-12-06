@@ -51,7 +51,9 @@ async all the way down, so blocking code should be moved to threads with `asynci
 
 ## Can I use Mojolicious with my favorite ASGI server?
 
-Yes, every application is an ASGI application with support for HTTP, WebSockets, and lifespan events.
+Yes, every application is an ASGI application with support for HTTP, WebSockets, and lifespan events. It also works
+with ASGI middleware, can mount other ASGI and WSGI applications, and can be mounted into other frameworks, see the
+[Cookbook](Cookbook.md#asgi) for recipes.
 
 ## What does "Your secret passphrase needs to be changed" mean?
 

@@ -126,17 +126,33 @@ CMD ["python", "app.py", "server", "-l", "http://*:8080"]
 Secrets and other configuration values can be passed to the container with environment variables and the
 `env_config` plugin, or a whole config file can be mounted and selected with `MOJO_CONFIG`.
 
+## ASGI
+
+Every application is an [ASGI](https://asgi.readthedocs.io) application, so it plays nice with the rest of the Python
+ecosystem. Middleware can wrap it, other applications can be mounted into it, and it can be mounted into other
+frameworks.
+
 ### ASGI Middleware
 
-ASGI middleware can be used to wrap your application, then just serve the wrapped application with any ASGI server. For
-most tasks hooks are simpler though, and they also work with the built-in commands.
+For most tasks hooks are simpler, but ASGI middleware brings in everything the ecosystem has to offer. Middleware added
+with `app.middleware()` gets the application and the options, and works with all commands, `app.test_ua()`, and every
+ASGI server.
 
 ```python
-def powered_by(asgi_app):
+from starlette.middleware.cors import CORSMiddleware
+
+app.middleware(CORSMiddleware, allow_origins=['https://example.com'])
+```
+
+Writing your own middleware is easy too, it is just a function that wraps an ASGI application. The first middleware
+added is the outermost, so it sees requests first and responses last, like with Plack::Builder in Perl.
+
+```python
+def powered_by(asgi_app, *, name='Mojolicious'):
     async def middleware(scope, receive, send):
         async def send_with_header(message):
             if message['type'] == 'http.response.start':
-                message['headers'] = [*message['headers'], (b'x-powered-by', b'Mojolicious')]
+                message['headers'] = [*message['headers'], (b'x-powered-by', name.encode())]
             await send(message)
 
         await asgi_app(scope, receive, send_with_header)
@@ -144,11 +160,128 @@ def powered_by(asgi_app):
     return middleware
 
 
+app.middleware(powered_by, name='Mojolicious')
+```
+
+Middleware that only belongs to one deployment can also wrap the application from the outside, then just serve the
+wrapped application with any ASGI server.
+
+```python
 asgi = powered_by(app)
 ```
 
 ```
 $ uvicorn app:asgi
+```
+
+### Error Tracking and Tracing
+
+Monitoring tools usually come with generic ASGI middleware, which works just fine. Like
+[Sentry](https://docs.sentry.io/platforms/python/) for error tracking, and
+[OpenTelemetry](https://opentelemetry.io/docs/languages/python/) for tracing.
+
+```python
+import sentry_sdk
+from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
+
+sentry_sdk.init(dsn='https://examplePublicKey@o0.ingest.sentry.io/0')
+app.middleware(SentryAsgiMiddleware)
+app.middleware(OpenTelemetryMiddleware)
+```
+
+### Mounting ASGI Applications
+
+Any ASGI application can be mounted under a path prefix (or a host with `host=r'^api\.example\.com$'`), like a
+[FastAPI](https://fastapi.tiangolo.com) web service. Mounted applications receive lifespan events, so they are started
+and stopped together with your application, and the state they store during startup is available to all their
+requests.
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+
+from mojolicious.plugins import mount
+
+
+@asynccontextmanager
+async def lifespan(api):
+    yield {'greeting': 'Hello from FastAPI'}
+
+
+api = FastAPI(lifespan=lifespan)
+
+
+@api.get('/hello')
+async def hello(request: Request):
+    return {'message': request.state.greeting}
+
+
+app.plugin(mount, app=api, path='/api')
+```
+
+The prefix is passed on as `root_path`, so generated URLs, like the interactive documentation at `/api/docs`, just
+work. And the test user-agent can test both applications together.
+
+```python
+def test_api():
+    with app.test_ua() as t:
+        t.get_ok('/api/hello').status_is(200).json_is('Hello from FastAPI', '/message')
+        t.get_ok('/api/docs').status_is(200)
+```
+
+Mounted applications that are not Mojolicious applications are completely separate, they do not share sessions,
+secrets, helpers, or route names with your application.
+
+### Mounting WSGI Applications
+
+Older WSGI applications, like [Flask](https://flask.palletsprojects.com), can be mounted with an adapter like
+[a2wsgi](https://github.com/abersheeran/a2wsgi). That makes it easy to move an application to Mojolicious one part at a
+time. [Django](https://www.djangoproject.com) also has an ASGI handler, which can be mounted directly with
+`app.plugin(mount, app=get_asgi_application(), path='/legacy')`.
+
+```python
+from a2wsgi import WSGIMiddleware
+from flask import Flask
+
+from mojolicious.plugins import mount
+
+legacy = Flask(__name__)
+
+
+@legacy.route('/hello')
+def hello():
+    return 'Hello from Flask'
+
+
+app.plugin(mount, app=WSGIMiddleware(legacy), path='/legacy')
+```
+
+### Embedding Into Other Frameworks
+
+It also works the other way around, Mojolicious applications can be mounted into other frameworks, like FastAPI or
+Starlette. Those do not send lifespan events to mounted applications though, so start your application from the
+lifespan of the other framework, to make sure that `app:start` and `app:stop` hooks run.
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mojolicious.asgi import Lifespan
+
+
+@asynccontextmanager
+async def lifespan(api):
+    mojo = Lifespan(app)
+    await mojo.start()
+    yield
+    await mojo.stop()
+
+
+api = FastAPI(lifespan=lifespan)
+api.mount('/mojo', app)
 ```
 
 ## Application
@@ -464,6 +597,36 @@ async with UserAgent(max_response_size=10 * 1024**3) as ua:
     with open('large.iso', 'wb') as file:
         async for chunk in res:
             file.write(chunk)
+```
+
+### Proxy
+
+While every application has a user-agent for requests to backend web services, the proxy helpers can stream response
+content straight to the client, as soon as it is received from the backend. They also remove hop-by-hop headers, and
+connection errors can be handled gracefully.
+
+```python
+from mojolicious import UserAgentError
+
+
+@app.get('/')
+async def index(ctx):
+    try:
+        await ctx.proxy_get('https://mojolicious.org')
+    except UserAgentError as error:
+        ctx.log.error(f'Proxy error: {error}')
+        await ctx.render(text='Could not connect to backend web service!', status=502)
+```
+
+Request headers and bodies can be forwarded too, the request body is streamed to the backend, so it never has to fit
+into memory. Just make sure to remove hop-by-hop headers with `dehop()`.
+
+```python
+@app.post('/api/*path')
+async def forward(ctx):
+    headers = ctx.req.headers.copy().dehop().remove('Host')
+    headers.set('Accept', 'application/json')
+    await ctx.proxy_post(f'https://backend.example.com/{ctx.stash["path"]}', headers=headers.to_dict(), body=ctx.req)
 ```
 
 ### UNIX Domain Sockets

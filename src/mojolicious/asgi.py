@@ -25,6 +25,7 @@ type Scope = MutableMapping[str, Any]
 type Message = MutableMapping[str, Any]
 type Receive = Callable[[], Awaitable[Message]]
 type Send = Callable[[Message], Awaitable[None]]
+type ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 _NO_BODY_STATUS = frozenset([204, 304])
 
@@ -339,21 +340,29 @@ class _Inbox:
 
 
 class Lifespan:
-    """Drive the lifespan protocol of another ASGI application, like ASGI servers do, used for mounted applications.
+    """Drive the lifespan protocol of an ASGI application, like ASGI servers do, used for mounted applications, and to
+    start Mojolicious applications mounted into other frameworks.
+
+    >>> mojo = Lifespan(app)
+    >>> await mojo.start()
+    >>> await mojo.stop()
 
     State the application stores during startup is available as `state`. Applications that do not support the
     protocol, by returning or raising right away, or by sending anything else, are just not started and stopped."""
 
-    def __init__(self, app: Callable[[Scope, Receive, Send], Awaitable[None]], log: logging.Logger) -> None:
+    def __init__(self, app: ASGIApp, log: logging.Logger | None = None) -> None:
         self.state: dict[str, Any] = {}
         self._app = app
-        self._log = log
+        self._log = log if log is not None else logging.getLogger('mojolicious')
         self._inbox: asyncio.Queue[Message] = asyncio.Queue()
         self._outbox: asyncio.Queue[Message] = asyncio.Queue()
         self._task: asyncio.Future[None] | None = None
 
     async def start(self) -> None:
         """Send the `lifespan.startup` event and wait for the application to be started."""
+        # Fresh for every start, applications can be started again later, even in a different event loop (like tests)
+        self.state = {}
+        self._inbox, self._outbox = asyncio.Queue(), asyncio.Queue()
         scope: Scope = {'type': 'lifespan', 'asgi': {'version': '3.0', 'spec_version': '2.0'}, 'state': self.state}
         self._task = asyncio.ensure_future(self._app(scope, self._inbox.get, self._outbox.put))
         if not await self._exchange(self._task, 'startup'):
@@ -371,11 +380,15 @@ class Lifespan:
         await self._inbox.put({'type': f'lifespan.{event}'})
         reply = asyncio.ensure_future(self._outbox.get())
         await asyncio.wait([reply, task], return_when=asyncio.FIRST_COMPLETED)
-        message = reply.result() if reply.done() else None
+        if reply.done():
+            message = reply.result()
+        else:
+            reply.cancel()
+            # The application might have replied and returned right away, before the reply was received
+            message = None if self._outbox.empty() else self._outbox.get_nowait()
         if message is not None and message['type'] == f'lifespan.{event}.complete':
             return True
 
-        reply.cancel()
         task.cancel()
         # Also retrieves exceptions, which are expected from applications without lifespan support
         await asyncio.gather(task, return_exceptions=True)

@@ -507,7 +507,8 @@ app.plugin(mount, app=api, host=r'^api\.example\.com$')
 ```
 
 Mounted applications are started and stopped together with your application, ASGI applications receive lifespan
-events, and state they store during startup is available to all their requests.
+events, and state they store during startup is available to all their requests. See the
+[Cookbook](Cookbook.md#mounting-asgi-applications) for more recipes.
 
 ### Introspection
 

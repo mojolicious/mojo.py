@@ -143,6 +143,9 @@ any time.
 .. autofunction:: mojolicious.plugins.env_config
 
 .. autofunction:: mojolicious.plugins.mount
+
+.. autoclass:: mojolicious.asgi.Lifespan
+   :members:
 ```
 
 ## Command Line Interface

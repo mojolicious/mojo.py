@@ -4,7 +4,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, overload
@@ -26,7 +26,7 @@ from mojolicious.static import Static
 from mojolicious.validator import Validator
 
 if TYPE_CHECKING:
-    from mojolicious.asgi import Receive, Scope, Send
+    from mojolicious.asgi import ASGIApp, Receive, Scope, Send
     from mojolicious.user_agent import UserAgent
     from mojolicious.user_agent.test import TestUserAgent
 
@@ -89,6 +89,8 @@ class App:
         self._context_class: type[Context] = type('Context', (Context,), {})
         self._helpers: list[str] = []
         self._is_warm = False
+        self._middleware: list[tuple[Callable[..., ASGIApp], dict[str, Any]]] = []
+        self._asgi: ASGIApp | None = None
         self._ua: UserAgent | None = None
 
         from mojolicious.plugins.conditions import conditions_plugin
@@ -102,9 +104,15 @@ class App:
         self.plugin(jinja_plugin)
 
     async def __call__(self, scope: 'Scope', receive: 'Receive', send: 'Send') -> None:
-        from mojolicious.asgi import handle
+        if (asgi := self._asgi) is None:
+            from mojolicious.asgi import handle
 
-        await handle(self, scope, receive, send)
+            asgi = partial(handle, self)
+            # The first middleware is the outermost, so it sees requests first, like with Plack::Builder in Perl
+            for middleware, options in reversed(self._middleware):
+                asgi = middleware(asgi, **options)
+            self._asgi = asgi
+        await asgi(scope, receive, send)
 
     def any(self, *args: RouteArg, **constraints: PlaceholderType) -> Route:
         """Generate a route matching the listed request methods, or all methods if there are none.
@@ -203,6 +211,16 @@ class App:
             return fn
 
         return decorator
+
+    def middleware(self, middleware: Callable[..., 'ASGIApp'], /, **options: Any) -> None:
+        """Wrap the application with ASGI middleware, which gets the application and options, and works with all
+        commands, tests, and ASGI servers. The first middleware added is the outermost.
+
+        >>> from starlette.middleware.cors import CORSMiddleware
+        >>> app.middleware(CORSMiddleware, allow_origins=['https://example.com'])
+        """
+        self._middleware.append((middleware, options))
+        self._asgi = None
 
     def new_context(self, req: ServerRequest, res: ServerResponse) -> Context:
         """Create a context for this application."""

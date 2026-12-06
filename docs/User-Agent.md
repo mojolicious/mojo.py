@@ -57,8 +57,8 @@ res = await ua.request(
     'https://example.com/search',
     # Additional headers
     headers={'Accept': 'application/json'},
-    # Query parameters
-    query={'page': 2},
+    # Query parameters (lists for repeated parameters, None to leave one out)
+    query={'page': 2, 'tag': ['web', 'mojo']},
     # Form parameters (urlencoded, or multipart with files)
     form={'q': 'mojo'},
     # File uploads

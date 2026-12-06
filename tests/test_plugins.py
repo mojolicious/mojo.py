@@ -161,6 +161,34 @@ class TestMount:
             t.get_ok('/none').status_is(200).body_is('Works')
         assert events == ['lifespan.startup', 'request', 'lifespan.shutdown']
 
+    def test_asgi_lifespan_restart(self):
+        starts = []
+
+        async def lifespan_asgi(scope, receive, send):
+            if scope['type'] == 'lifespan':
+                await receive()
+                starts.append(len(starts) + 1)
+                scope['state']['start'] = starts[-1]
+                await send({'type': 'lifespan.startup.complete'})
+                await receive()
+                # Replies and returns right away
+                await send({'type': 'lifespan.shutdown.complete'})
+                return
+            body = str(scope['state']['start']).encode()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+            await send({'type': 'http.response.body', 'body': body})
+
+        # Mounted twice, but only started once, and every test user-agent starts it again in its own event loop
+        app = App()
+        app.plugin(mount, app=lifespan_asgi, path='/one')
+        app.plugin(mount, app=lifespan_asgi, path='/two')
+        with app.test_ua() as t:
+            t.get_ok('/one').status_is(200).body_is('1')
+            t.get_ok('/two').status_is(200).body_is('1')
+        with app.test_ua() as t:
+            t.get_ok('/one').status_is(200).body_is('2')
+        assert starts == [1, 2]
+
     def test_asgi_lifespan_failed(self):
         async def failing_asgi(scope, receive, send):
             await receive()

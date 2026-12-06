@@ -1,16 +1,14 @@
 """Mount ASGI applications."""
 
 import re
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from mojolicious.asgi import Lifespan, relative_path
+from mojolicious.asgi import ASGIApp, Lifespan, relative_path
 
 if TYPE_CHECKING:
     from mojolicious.app import App
-
-type ASGIApp = Callable[[MutableMapping[str, Any], Any, Any], Awaitable[None]]
 
 
 @dataclass(slots=True)
@@ -53,8 +51,13 @@ def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None =
     """
     from mojolicious.app import App
 
+    # The same application can be mounted more than once, but must only be started once
+    previous = next((entry for entry in parent.mounts if entry.app is app), None)
     entry = Mount(path.rstrip('/'), app, re.compile(host) if host is not None else None)
     parent.mounts.append(entry)
+    if previous is not None:
+        entry.lifespan = previous.lifespan
+        return entry
 
     if isinstance(app, App):
         app.secrets = parent.secrets

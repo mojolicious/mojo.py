@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from mojolicious import App, HTTPError
-from mojolicious.asgi import BODY_BUFFER_LIMIT, _Inbox
+from mojolicious.asgi import BODY_BUFFER_LIMIT, Lifespan, _Inbox
 from mojolicious.plugins import mount
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
@@ -332,3 +332,62 @@ class TestASGI:
             {'type': 'lifespan.shutdown.failed', 'message': 'Shutdown failed'},
         ]
         assert 'Application shutdown failed' in caplog.text
+
+    def test_lifespan_driver(self):
+        app = App()
+        events = []
+        app.on_start(lambda app: events.append('start'))
+        app.on_stop(lambda app: events.append('stop'))
+
+        async def run():
+            mojo = Lifespan(app)
+            await mojo.start()
+            events.append('running')
+            await mojo.stop()
+
+        asyncio.run(run())
+        assert events == ['start', 'running', 'stop']
+
+
+def header_middleware(asgi_app, *, name):
+    async def middleware(scope, receive, send):
+        async def send_with_header(message):
+            if message['type'] == 'http.response.start':
+                message['headers'] = [*message['headers'], (b'x-order', name.encode())]
+            await send(message)
+
+        await asgi_app(scope, receive, send_with_header)
+
+    return middleware
+
+
+class TestMiddleware:
+    def test_order_and_mounts(self):
+        blog = App()
+        blog.get('/').to(lambda ctx: ctx.render(text='Blog'))
+
+        app = App()
+        app.get('/').to(lambda ctx: ctx.render(text='Main'))
+        app.plugin(mount, app=blog, path='/blog')
+        app.middleware(header_middleware, name='outer')
+        app.middleware(header_middleware, name='inner')
+
+        with app.test_ua() as t:
+            # The inner middleware sees the response first, so the outer one appends its header last
+            t.get_ok('/').status_is(200).body_is('Main').header_is('X-Order', 'inner, outer')
+            t.get_ok('/blog').status_is(200).body_is('Blog').header_is('X-Order', 'inner, outer')
+
+        # Added later, the middleware chain is rebuilt
+        app.middleware(header_middleware, name='last')
+        sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
+        assert [value for name, value in sent[0]['headers'] if name == b'x-order'] == [b'last', b'inner', b'outer']
+
+    def test_lifespan(self):
+        app = App()
+        events = []
+        app.on_start(lambda app: events.append('start'))
+        app.on_stop(lambda app: events.append('stop'))
+        app.middleware(header_middleware, name='test')
+        sent = asgi(app, {'type': 'lifespan'}, [{'type': 'lifespan.startup'}, {'type': 'lifespan.shutdown'}])
+        assert sent == [{'type': 'lifespan.startup.complete'}, {'type': 'lifespan.shutdown.complete'}]
+        assert events == ['start', 'stop']
