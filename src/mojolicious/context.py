@@ -182,7 +182,7 @@ class Context:
             for name, value in await self.req.form():
                 params.append(name, value)
             self._params = params
-        return self._params.remove_empty() if not_empty else self._params
+        return self._params.without_empty() if not_empty else self._params
 
     async def redirect_to(
         self,

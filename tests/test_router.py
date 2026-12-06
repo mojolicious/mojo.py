@@ -18,7 +18,7 @@ def server():
     app.get('/missing-action').to('example#missing')
     app.get('/private-action').to('example#_private')
     app.get('/imported-action').to('example#basename')
-    app.get('/firefox').requires('agent', r'Firefox').to(lambda ctx: ctx.render(text='Firefox'))
+    app.get('/firefox').requires(agent=r'Firefox').to(lambda ctx: ctx.render(text='Firefox'))
     with app.test_ua() as t:
         yield t
 
@@ -78,9 +78,14 @@ class TestRouter:
     def test_conditions(self):
         app = App()
         app.router.add_condition('never', lambda ctx, requirement: False)
-        app.get('/never').requires('never', True).to(lambda ctx: ctx.render(text='Never'))
-        app.get('/missing').requires('missing', True).to(lambda ctx: ctx.render(text='Missing'))
-        app.get('/headers').requires('headers', {'X-Test': r'^yes$', 'X-Other': 'a'}).to(
+        app.get('/never').requires(never=True).to(lambda ctx: ctx.render(text='Never'))
+        with pytest.raises(LookupError, match='Condition "missing" does not exist'):
+            app.get('/typo').requires(missing=True)
+        # Detached routes can only be checked when they are reached
+        detached = Route()
+        detached.get('/missing').requires(missing=True).to(lambda ctx: ctx.render(text='Missing'))
+        app.router.add_child(detached)
+        app.get('/headers').requires(headers={'X-Test': r'^yes$', 'X-Other': 'a'}).to(
             lambda ctx: ctx.render(text='Headers')
         )
 
@@ -94,7 +99,7 @@ class TestRouter:
     def test_detached_routes(self):
         app = App()
         detached = Route()
-        detached.get('/secret').requires('headers', {'X-Admin': '^yes$'}).to(lambda ctx: ctx.render(text='Secret'))
+        detached.get('/secret').requires(headers={'X-Admin': '^yes$'}).to(lambda ctx: ctx.render(text='Secret'))
         nested = detached.any('/nested')
         nested.get('/num/<id:num>').to(lambda ctx: ctx.render(text=ctx.stash['id']))
         app.router.add_child(detached)

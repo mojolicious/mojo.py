@@ -127,7 +127,7 @@ async def dashboard(ctx):
     await ctx.render(text=f'Dashboard for {ctx.stash["user"]}')
 
 
-@app.get('/host').requires('host', r'^mojolicious\.org')
+@app.get('/host').requires(host=r'^mojolicious\.org')
 async def host(ctx):
     await ctx.render(text='Host matched')
 

@@ -7,7 +7,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Unpack
 
 from markupsafe import Markup
 
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from mojolicious.app import App
     from mojolicious.context import Context
     from mojolicious.router import Route
+    from mojolicious.user_agent import RequestKwargs
 
 
 @dataclass(slots=True)
@@ -221,7 +222,7 @@ async def not_found(ctx: 'Context') -> bool:
             return await ctx.html_not_found()
 
 
-async def proxy_get(ctx: 'Context', url: str, **options: Any) -> None:
+async def proxy_get(ctx: 'Context', url: str, **options: Unpack['RequestKwargs']) -> None:
     """Proxy a `GET` request to another server and stream the response back to the client.
 
     >>> await ctx.proxy_get('https://mojolicious.org')
@@ -229,15 +230,16 @@ async def proxy_get(ctx: 'Context', url: str, **options: Any) -> None:
     await proxy_request(ctx, 'GET', url, **options)
 
 
-async def proxy_post(ctx: 'Context', url: str, **options: Any) -> None:
+async def proxy_post(ctx: 'Context', url: str, **options: Unpack['RequestKwargs']) -> None:
     """Proxy a `POST` request to another server and stream the response back to the client."""
     await proxy_request(ctx, 'POST', url, **options)
 
 
-async def proxy_request(ctx: 'Context', method: str, url: str, **options: Any) -> None:
+async def proxy_request(ctx: 'Context', method: str, url: str, **options: Unpack['RequestKwargs']) -> None:
     """Proxy a request to another server and stream the response back to the client, options are the same as for
     `ctx.ua.request()`."""
-    upstream = await ctx.ua.request(method, url, stream=True, **options)
+    options['stream'] = True
+    upstream = await ctx.ua.request(method, url, **options)
     headers = upstream.headers.copy().dehop()
     is_head = ctx.req.method == 'HEAD'
     # The user agent has already decompressed the content, responses to HEAD requests have none, so their headers

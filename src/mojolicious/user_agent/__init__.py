@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, TypedDict, Unpack
 
 import httpx2
 import wsproto.events
@@ -48,6 +48,30 @@ class RequestOptions:
     files: Mapping[str, FileUpload] | None = None
     auth: str | None = None
     stream: bool = False
+
+
+class RequestKwargs(TypedDict, total=False):
+    """Keyword arguments for `UserAgent.request()` and the request methods."""
+
+    headers: Mapping[str, str] | None
+    query: Query | None
+    body: str | bytes | AsyncIterable[bytes] | None
+    json: Any
+    yaml: Any
+    form: Query | None
+    files: Mapping[str, FileUpload] | None
+    auth: str | None
+    stream: bool
+
+
+class WebSocketKwargs(TypedDict, total=False):
+    """Keyword arguments for `UserAgent.websocket()`."""
+
+    headers: Mapping[str, str] | None
+    query: Query | None
+    json: bool
+    protocols: list[str] | None
+    auth: str | None
 
 
 @dataclass
@@ -125,35 +149,35 @@ class UserAgent:
         """Forget all cookies."""
         self._client.cookies.clear()
 
-    async def delete(self, url: str, **options: Any) -> UserAgentResponse:
+    async def delete(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `DELETE` request."""
         return await self.request('DELETE', url, **options)
 
-    async def get(self, url: str, **options: Any) -> UserAgentResponse:
+    async def get(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `GET` request."""
         return await self.request('GET', url, **options)
 
-    async def head(self, url: str, **options: Any) -> UserAgentResponse:
+    async def head(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `HEAD` request."""
         return await self.request('HEAD', url, **options)
 
-    async def options(self, url: str, **options: Any) -> UserAgentResponse:
+    async def options(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform an `OPTIONS` request."""
         return await self.request('OPTIONS', url, **options)
 
-    async def patch(self, url: str, **options: Any) -> UserAgentResponse:
+    async def patch(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `PATCH` request."""
         return await self.request('PATCH', url, **options)
 
-    async def post(self, url: str, **options: Any) -> UserAgentResponse:
+    async def post(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `POST` request."""
         return await self.request('POST', url, **options)
 
-    async def put(self, url: str, **options: Any) -> UserAgentResponse:
+    async def put(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `PUT` request."""
         return await self.request('PUT', url, **options)
 
-    async def query(self, url: str, **options: Any) -> UserAgentResponse:
+    async def query(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `QUERY` request."""
         return await self.request('QUERY', url, **options)
 

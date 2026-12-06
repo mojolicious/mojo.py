@@ -656,17 +656,17 @@ constructs.
 
 ```python
 # Firefox
-@app.get('/browser').requires('agent', r'Firefox')
+@app.get('/browser').requires(agent=r'Firefox')
 async def firefox(ctx):
     await ctx.render(text='Congratulations, you are using a cool browser.')
 
 
-@app.get('/foo').requires('headers', {'Referer': r'example\.com'})
+@app.get('/foo').requires(headers={'Referer': r'example\.com'})
 async def referer(ctx):
     await ctx.render(text='Hello example.com!')
 
 
-@app.get('/').requires('host', r'mojolicious\.org')
+@app.get('/').requires(host=r'mojolicious\.org')
 async def mojo_host(ctx):
     await ctx.render(text='Hello Mojolicious!')
 ```

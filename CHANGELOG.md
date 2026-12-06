@@ -8,6 +8,7 @@
   * Added `ctx.on_finish()`, to register functions that get called once the response has been sent or the client has
     disconnected.
   * Added `[]` access to `Headers` and `Params`, like `ctx.req.headers['Accept']` and `ctx.req.query['page']`.
+  * Added type checked options for the request methods of `UserAgent` and `TestUserAgent`.
 
 ### Incompatible Changes
 
@@ -16,6 +17,9 @@
     `ws.close_code` and `ws.close_reason`.
   * Unknown hook names now raise a `ValueError`, to catch typos.
   * Renamed `v.param()` and `v.every_param()` to `v.get()` and `v.get_all()`, for consistency with `Params`.
+  * Conditions are now keyword arguments, `route.requires('host', r'...')` has been replaced with
+    `route.requires(host=r'...')`, and unknown conditions raise a `LookupError` when the route is defined.
+  * Renamed `Params.remove_empty()` to `Params.without_empty()`, since it returns a copy.
 
 ## v0.0.3 (2026-12-06)
 

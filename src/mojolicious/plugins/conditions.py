@@ -12,9 +12,9 @@ if TYPE_CHECKING:
 def conditions_plugin(app: 'App') -> None:
     """Register the `agent`, `headers`, and `host` conditions.
 
-    >>> app.get('/').requires('agent', r'Firefox').to('example#firefox')
-    >>> app.get('/').requires('host', r'example\\.com').to('example#index')
-    >>> app.get('/').requires('headers', {'X-Token': r'^secret$'}).to('example#index')
+    >>> app.get('/').requires(agent=r'Firefox').to('example#firefox')
+    >>> app.get('/').requires(host=r'example\\.com').to('example#index')
+    >>> app.get('/').requires(headers={'X-Token': r'^secret$'}).to('example#index')
     """
     app.router.add_condition('agent', agent_condition)
     app.router.add_condition('headers', headers_condition)

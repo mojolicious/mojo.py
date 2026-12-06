@@ -380,18 +380,19 @@ conditions are included.
 
 ```python
 # / (Origin: https://mojolicious.org)
-app.get('/').requires('headers', {'Origin': r'mojolicious\.org'}).to('foo#bar')
+app.get('/').requires(headers={'Origin': r'mojolicious\.org'}).to('foo#bar')
 
 # / (Firefox)
-app.get('/').requires('agent', r'Firefox').to('browser#firefox')
+app.get('/').requires(agent=r'Firefox').to('browser#firefox')
 
 # https://docs.mojolicious.org/
-app.get('/').requires('host', r'^docs\.mojolicious\.org$').to('docs#index')
+app.get('/').requires(host=r'^docs\.mojolicious\.org$').to('docs#index')
 ```
 
 Just be aware that conditions are too complex for the routing cache, which normally speeds up recurring requests, and
 can therefore reduce performance. New conditions can be added with `app.router.add_condition()`, they are functions
-that get the context and the value passed to `requires()`, and return `True` if the route should match.
+that get the context and the value passed to `requires()`, and return `True` if the route should match. Conditions need
+to be registered before routes use them, unknown conditions raise a `LookupError`.
 
 ```python
 def has_cookie(ctx, name):
@@ -399,7 +400,7 @@ def has_cookie(ctx, name):
 
 
 app.router.add_condition('cookie', has_cookie)
-app.get('/welcome').requires('cookie', 'user').to('foo#welcome')
+app.get('/welcome').requires(cookie='user').to('foo#welcome')
 ```
 
 Use whatever request information you need, a condition to check query parameters can be useful for mock web
@@ -413,7 +414,7 @@ def query(ctx, values):
 app.router.add_condition('query', query)
 
 # /hello?to=world&test=1
-app.get('/hello').requires('query', {'test': '1', 'to': 'world'}).to('foo#bar')
+app.get('/hello').requires(query={'test': '1', 'to': 'world'}).to('foo#bar')
 ```
 
 Reusable conditions are best shipped as [plugins](Cookbook.md#plugins) that call `app.router.add_condition()`.

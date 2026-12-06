@@ -119,7 +119,7 @@ class TestParams:
         assert params.get_all('a') == ['1', '3']
         assert params.to_dict() == {'a': '3', 'b': '2', 'c': ''}
         assert params.names() == ['a', 'b', 'c']
-        assert str(params.remove_empty()) == 'a=1&b=2&a=3'
+        assert str(params.without_empty()) == 'a=1&b=2&a=3'
         assert str(Params({'x': 'y z'}).append('x', '&')) == 'x=y+z&x=%26'
         assert not Params()
 

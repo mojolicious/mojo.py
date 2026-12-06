@@ -7,7 +7,7 @@ import socket
 import threading
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import AbstractAsyncContextManager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Unpack
 from urllib.parse import urlsplit
 
 import uvicorn
@@ -16,7 +16,7 @@ import yaml
 from mojolicious.asgi import startup
 from mojolicious.debug import server_debug
 from mojolicious.sse import SSEEvent
-from mojolicious.user_agent import UserAgent
+from mojolicious.user_agent import RequestKwargs, UserAgent, WebSocketKwargs
 from mojolicious.user_agent.response import UserAgentResponse
 from mojolicious.util import json_pointer
 from mojolicious.websocket import WebSocket, WebSocketClosed
@@ -192,35 +192,35 @@ class TestUserAgent:
 
     # Requests
 
-    def delete_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def delete_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `DELETE` request and check that it was successful."""
         return self._request_ok('DELETE', url, options)
 
-    def get_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def get_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `GET` request and check that it was successful."""
         return self._request_ok('GET', url, options)
 
-    def head_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def head_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `HEAD` request and check that it was successful."""
         return self._request_ok('HEAD', url, options)
 
-    def options_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def options_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform an `OPTIONS` request and check that it was successful."""
         return self._request_ok('OPTIONS', url, options)
 
-    def patch_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def patch_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `PATCH` request and check that it was successful."""
         return self._request_ok('PATCH', url, options)
 
-    def post_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def post_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `POST` request and check that it was successful."""
         return self._request_ok('POST', url, options)
 
-    def put_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def put_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `PUT` request and check that it was successful."""
         return self._request_ok('PUT', url, options)
 
-    def query_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def query_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `QUERY` request and check that it was successful."""
         return self._request_ok('QUERY', url, options)
 
@@ -438,7 +438,7 @@ class TestUserAgent:
         self._run(self._websocket().send(message))
         return self
 
-    def websocket_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def websocket_ok(self, url: str, **options: Unpack[WebSocketKwargs]) -> 'TestUserAgent':
         """Open a WebSocket connection and check that the handshake was successful."""
         if self._ws_task is not None:
             self._run(self._ws_task.stop())
@@ -486,11 +486,11 @@ class TestUserAgent:
 
     # Server-Sent Events
 
-    def get_sse_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def get_sse_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `GET` request for Server-Sent Events and check that it was successful."""
         return self._request_ok('GET', url, {**options, 'stream': True})
 
-    def post_sse_ok(self, url: str, **options: Any) -> 'TestUserAgent':
+    def post_sse_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
         """Perform a `POST` request for Server-Sent Events and check that it was successful."""
         return self._request_ok('POST', url, {**options, 'stream': True})
 
@@ -578,7 +578,7 @@ class TestUserAgent:
         element = self._html().at(selector)
         return element.text() if element is not None else ''
 
-    def _request_ok(self, method: str, url: str, options: dict[str, Any]) -> 'TestUserAgent':
+    def _request_ok(self, method: str, url: str, options: RequestKwargs) -> 'TestUserAgent':
         self._res = self._run(self._ua.request(method, url, **options))
         self._dom = None
         self._sse_events = None

@@ -149,12 +149,16 @@ class Route:
         parts = [route.pattern.render(values, is_endpoint=route.is_endpoint) for route in branch[:-1]]
         return ''.join(reversed(parts))
 
-    def requires(self, condition: str, requirement: Any) -> 'Route':
-        """Add a condition the route requires to match, this disables the routing cache.
+    def requires(self, **conditions: Any) -> 'Route':
+        """Add conditions the route requires to match, this disables the routing cache. Unknown conditions raise
+        `LookupError`.
 
-        >>> r.get('/').requires('host', re.compile(r'example\\.com')).to('example#index')
+        >>> r.get('/').requires(host=re.compile(r'example\\.com'), agent=r'Firefox').to('example#index')
         """
-        self.requirements.append(Requirement(condition, requirement))
+        for name, requirement in conditions.items():
+            if self.root is not None and name not in self.root.conditions:
+                raise LookupError(f'Condition "{name}" does not exist')
+            self.requirements.append(Requirement(name, requirement))
         if self.root is not None:
             self.root.cache = None
         return self

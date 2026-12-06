@@ -1,6 +1,7 @@
 """User agent and test user agent."""
 
 import asyncio
+import inspect
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 
 from mojolicious import App, Params, UserAgent, UserAgentError
+from mojolicious.user_agent import RequestKwargs, WebSocketKwargs
 from mojolicious.user_agent.response import UserAgentResponse
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
@@ -324,3 +326,10 @@ class TestTestUserAgent:
             # Only the scheme is changed for the handshake, not URLs in the query
             t.websocket_ok('/ws/query?next=ws://a&other=wss://b').message_ok()
             t.message_is('next=ws://a&other=wss://b').close_ok()
+
+
+def test_typed_options_match_signatures():
+    """The typed keyword arguments of the request methods stay in sync with the actual signatures."""
+    for kwargs, method in ((RequestKwargs, UserAgent.request), (WebSocketKwargs, UserAgent.websocket)):
+        params = inspect.signature(method).parameters.values()
+        assert set(kwargs.__annotations__) == {p.name for p in params if p.kind == p.KEYWORD_ONLY}

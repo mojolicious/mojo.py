@@ -161,6 +161,7 @@ class TestRendering:
         with app.test_ua() as t:
             t.post_ok('/transfer').status_is(403).body_is('Bad CSRF token!')
             token = t.get_ok('/form').dom.at('input[name=csrf_token]').attr['value']
+            assert token is not None
             t.post_ok('/transfer', form={'csrf_token': token}).status_is(200).body_is('Money transferred.')
             t.post_ok('/transfer', headers={'X-CSRF-Token': token}).status_is(200).body_is('Money transferred.')
             t.header_is('X-Content-Type-Options', 'nosniff')

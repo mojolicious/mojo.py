@@ -79,7 +79,7 @@ class Params:
         self._pairs = [(key, value) for key, value in self._pairs if key != name]
         return self
 
-    def remove_empty(self) -> 'Params':
+    def without_empty(self) -> 'Params':
         """Create a copy without empty values."""
         return Params((key, value) for key, value in self._pairs if value != '')
 
