@@ -11,7 +11,6 @@ from urllib.parse import quote, urlencode
 
 from markupsafe import Markup
 
-from mojolicious.events import EventEmitter
 from mojolicious.logger import RequestLogger
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET, RenderOptions
@@ -40,7 +39,7 @@ class Content(dict[str, Markup]):
         super().__setitem__(key, Markup(value))
 
 
-class Context(EventEmitter):
+class Context:
     """Context for a single request, passed to every action, hook, and helper.
 
     Helpers registered with `app.helper()` become methods of the context.
@@ -51,7 +50,6 @@ class Context(EventEmitter):
     """
 
     def __init__(self, app: 'App', req: 'ServerRequest', res: 'ServerResponse') -> None:
-        super().__init__()
         self.app = app
         self.content = Content()
         self.exception_format = app.exception_format
@@ -65,6 +63,7 @@ class Context(EventEmitter):
             req.max_message_size = app.max_request_size
         res.bind_context(self)
 
+        self._finish_callbacks: list[Callable[[], Any]] = []
         self._helpers: dict[str, Any] = {}
         self._flash: Flash | None = None
         self._params: Params | None = None
@@ -163,6 +162,18 @@ class Context(EventEmitter):
     def models(self) -> SimpleNamespace:
         """Application models."""
         return self.app.models
+
+    def on_finish[F: Callable[[], Any]](self, fn: F) -> F:
+        """Register a function, which may be sync or async, to be called once the response has been sent or the client
+        has disconnected, can also be used as a decorator.
+
+        >>> ctx.on_finish(lambda: ctx.log.debug('Done'))
+        >>> @ctx.on_finish
+        ... async def cleanup():
+        ...     await release_resources()
+        """
+        self._finish_callbacks.append(fn)
+        return fn
 
     async def params(self, *, not_empty: bool = False) -> Params:
         """Query and form parameters combined."""
@@ -402,7 +413,7 @@ class Context(EventEmitter):
         """
         if self._sse is None:
             queue = self._sse = asyncio.Queue[bytes | None]()
-            self.on('finish', self._close_sse)
+            self.on_finish(self._close_sse)
             await self.res.type('text/event-stream').set('Cache-Control', 'no-cache').send(_drain(queue))
         if (text is not None or comment is not None) and not self._sse_closed:
             self._sse.put_nowait(build_event(SSEEvent(text=text or '', type=type, id=id, comment=comment)))
@@ -412,6 +423,10 @@ class Context(EventEmitter):
     def ws(self) -> 'WebSocket | None':
         """Established WebSocket connection."""
         return self._ws
+
+    async def _finished(self) -> None:
+        for fn in list(self._finish_callbacks):
+            await maybe_await(fn())
 
     def _close_sse(self) -> None:
         self.finish_sse()

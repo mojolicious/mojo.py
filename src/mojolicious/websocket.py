@@ -4,8 +4,6 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from mojolicious.events import EventEmitter
-
 type Receive = Callable[[], Awaitable[Any]]
 type Send = Callable[[Any], Awaitable[None]]
 
@@ -19,18 +17,17 @@ class WebSocketClosed(Exception):
         self.reason = reason
 
 
-class WebSocket(EventEmitter):
+class WebSocket:
     """Established WebSocket connection, can be used as an async iterator over incoming messages.
 
-    Messages are strings for text frames and bytes for binary frames, or decoded values in JSON mode. Instead of
-    iterating, a `message` event listener can be used too.
+    Messages are strings for text frames and bytes for binary frames, or decoded values in JSON mode. Once the
+    connection has been closed, iteration ends and `close_code` and `close_reason` are available.
 
     >>> async for message in ws:
     ...     await ws.send(f'echo: {message}')
     """
 
     def __init__(self, receive: Receive, send: Send, *, json_mode: bool = False) -> None:
-        super().__init__()
         self.close_code: int | None = None
         self.close_reason = ''
         self.json_mode = json_mode
@@ -85,7 +82,6 @@ class WebSocket(EventEmitter):
     async def _closed(self, code: int, reason: str) -> None:
         self.close_code = int(code)
         self.close_reason = reason
-        await self.emit('close', self.close_code, reason)
 
     async def _messages(self) -> AsyncIterator[Any]:
         while True:
@@ -103,8 +99,3 @@ class WebSocket(EventEmitter):
             await self._closed(1006, '')
             return False
         return True
-
-    async def listen(self) -> None:
-        """Dispatch incoming messages to `message` event listeners until the connection is closed."""
-        async for message in self:
-            await self.emit('message', message)

@@ -219,6 +219,26 @@ class TestASGI:
         assert sent[-1] == {'type': 'http.response.body', 'body': b''}
         assert 'Exception after response has been sent' in caplog.text
 
+    def test_on_finish(self):
+        """Finish callbacks can be sync or async, and are called in registration order after the response."""
+        app = App()
+        events: list[str] = []
+
+        @app.get('/')
+        async def index(ctx):
+            ctx.on_finish(lambda: events.append('sync'))
+
+            @ctx.on_finish
+            async def cleanup():
+                events.append('async')
+
+            await ctx.render(text='Hello')
+            events.append('rendered')
+
+        sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
+        assert sent[-1]['body'] == b'Hello'
+        assert events == ['rendered', 'sync', 'async']
+
     def test_head_with_sse(self):
         """Responses to HEAD requests are complete after the headers, actions waiting to send events get cancelled."""
         app = App()
@@ -226,7 +246,7 @@ class TestASGI:
 
         @app.get('/events')
         async def sse(ctx):
-            ctx.on('finish', lambda: events.append('finished'))
+            ctx.on_finish(lambda: events.append('finished'))
             try:
                 while True:
                     await ctx.write_sse('event')

@@ -563,7 +563,14 @@ await ctx.write_sse(comment='Keep the connection alive')
 ctx.finish_sse()
 ```
 
-The `finish` event of the context fires when the client disconnects.
+Functions registered with `ctx.on_finish()` get called once the response has been sent or the client has
+disconnected.
+
+```python
+@ctx.on_finish
+def cleanup():
+    ctx.log.debug('Client is gone')
+```
 
 ### Post-Processing Responses
 

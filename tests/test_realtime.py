@@ -30,7 +30,7 @@ def server():
 
     @app.get('/sse-forever')
     async def sse_forever(ctx):
-        ctx.on('finish', lambda: app.models.events.append('sse finished'))
+        ctx.on_finish(lambda: app.models.events.append('sse finished'))
         await ctx.write_sse()
         try:
             for number in itertools.count():
@@ -154,10 +154,8 @@ class TestWebSockets:
         async def send(message: dict) -> None:
             raise ConnectionResetError
 
-        async def closed_connection() -> tuple[list[int], int | None, int]:
+        async def closed_connection() -> tuple[int | None, int]:
             ws = WebSocket(receive, send)
-            codes: list[int] = []
-            ws.on('close', lambda code, reason: codes.append(code))
             await ws.close()
             await ws.close()
             with pytest.raises(WebSocketClosed) as error:
@@ -166,9 +164,9 @@ class TestWebSockets:
             fresh = WebSocket(receive, send)
             with pytest.raises(WebSocketClosed) as fresh_error:
                 await fresh.send('gone')
-            return codes, ws.close_code, error.value.code + fresh_error.value.code
+            return ws.close_code, error.value.code + fresh_error.value.code
 
-        assert asyncio.run(closed_connection()) == ([1006], 1006, 2012)
+        assert asyncio.run(closed_connection()) == (1006, 2012)
 
 
 class TestStreaming:
@@ -190,7 +188,7 @@ class TestStreaming:
             writer = asyncio.create_task(ctx.write_sse('hello'))
             await asyncio.sleep(0.05)
             assert not writer.done()
-            await ctx.emit('finish')
+            await ctx._finished()
             await asyncio.wait_for(writer, 1)
             await asyncio.wait_for(ctx.write_sse('ignored'), 1)
 

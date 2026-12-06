@@ -284,14 +284,16 @@ Sec-WebSocket-Accept: SWsp5N2iNxPbHlcOTIw8ERvyVPY=
 ```
 
 Handshakes are denied if the action does not accept them, and `ctx.accept(protocol='chat')` selects one of the
-subprotocols the client requested. Instead of iterating over messages, you can also register event listeners, the
-connection stays open until it is closed.
+subprotocols the client requested. Iteration ends once the connection has been closed, and the close code and reason
+are available afterwards.
 
 ```python
 @app.websocket('/reverse')
 async def reverse(ctx):
     ws = await ctx.accept()
-    ws.on('message', lambda message: ws.send(message[::-1]))
+    async for message in ws:
+        await ws.send(message[::-1])
+    ctx.log.debug(f'Closed with {ws.close_code} {ws.close_reason}')
 ```
 
 ### Named Routes

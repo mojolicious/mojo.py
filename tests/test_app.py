@@ -251,7 +251,8 @@ async def json_ws(ctx):
 @app.websocket('/events')
 async def events(ctx):
     ws = await ctx.accept()
-    ws.on('message', lambda message: ws.send(message[::-1]))
+    async for message in ws:
+        await ws.send(message[::-1])
 
 
 @app.websocket('/protocols')

@@ -107,7 +107,7 @@ async def _http(app: 'App', scope: Scope, receive: Receive, send: Send) -> None:
                 ctx.log.error('Exception while streaming response', exc_info=error)
         res = ctx.res
         ctx.log.trace(f'{res.status_code} {status_message(res.status_code)} ({time.perf_counter() - started:.6f}s)')
-        await ctx.emit('finish')
+        await ctx._finished()  # pyright: ignore[reportPrivateUsage]
     finally:
         # Uploads and unread request body chunks are only available while the request is handled
         inbox.close()
@@ -148,9 +148,6 @@ async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> 
     ctx = app.new_context(req, res)
     try:
         await app.handle_request(ctx)
-        # Dispatch messages to event listeners until the connection is closed
-        if (ws := ctx.ws) is not None and ws.has_listeners('message'):
-            await ws.listen()
     # Like a client error, the connection is already closed
     except WebSocketClosed as error:
         ctx.log.debug(str(error))
@@ -161,7 +158,7 @@ async def _websocket(app: 'App', scope: Scope, receive: Receive, send: Send) -> 
         await ws.close()
     elif not denied:
         await res.status(404).send()
-    await ctx.emit('finish')
+    await ctx._finished()  # pyright: ignore[reportPrivateUsage]
 
 
 async def _handle_request(app: 'App', ctx: 'Context') -> None:
