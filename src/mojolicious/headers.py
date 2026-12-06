@@ -17,8 +17,10 @@ class Headers:
     """Case-insensitive collection of HTTP headers that preserves the original case of names.
 
     >>> headers = Headers([('Content-Type', 'text/plain')])
-    >>> headers.get('content-type')
+    >>> headers['content-type']
     'text/plain'
+    >>> headers['X-Test'] = 'works'
+    >>> del headers['X-Test']
     """
 
     def __init__(self, pairs: Iterable[tuple[str, str]] = ()) -> None:
@@ -33,10 +35,23 @@ class Headers:
     def __contains__(self, name: str) -> bool:
         return name.lower() in self._headers
 
+    def __delitem__(self, name: str) -> None:
+        if name not in self:
+            raise KeyError(name)
+        self.remove(name)
+
+    def __getitem__(self, name: str) -> str:
+        if (value := self.get(name)) is None:
+            raise KeyError(name)
+        return value
+
     def __iter__(self) -> Iterator[tuple[str, str]]:
         for name, values in self._headers.values():
             for value in values:
                 yield name, value
+
+    def __setitem__(self, name: str, value: str) -> None:
+        self.set(name, value)
 
     def __str__(self) -> str:
         return ''.join(f'{name}: {value}\r\n' for name, value in self) + '\r\n'

@@ -23,7 +23,7 @@ from httpx2.websockets import (
 )
 
 from mojolicious.debug import client_debug, debug_client
-from mojolicious.hooks import Hooks
+from mojolicious.hooks import USER_AGENT_HOOKS, Hooks, UserAgentHook
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET
 from mojolicious.user_agent.response import UserAgentError, UserAgentResponse
@@ -88,7 +88,7 @@ class UserAgent:
         uds: str | None = None,
     ) -> None:
         self.base_url = base_url
-        self.hooks = Hooks()
+        self.hooks = Hooks(USER_AGENT_HOOKS)
         self.max_redirects = max_redirects
         self.max_response_size = max_response_size
         self.name = name
@@ -117,7 +117,7 @@ class UserAgent:
         """Close all connections."""
         await self._client.aclose()
 
-    def add_hook(self, name: str, fn: Any) -> None:
+    def add_hook(self, name: UserAgentHook, fn: Any) -> None:
         """Add a `request` or `websocket` hook, it gets the user agent and the options, which it can modify."""
         self.hooks.add_hook(name, fn)
 

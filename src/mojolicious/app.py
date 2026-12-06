@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, overload
 from mojolicious.cli import CLI
 from mojolicious.context import Context
 from mojolicious.headers import Headers
-from mojolicious.hooks import Hook, Hooks
+from mojolicious.hooks import APP_HOOKS, AppHook, Hook, Hooks
 from mojolicious.logger import default_level
 from mojolicious.mime import Mime
 from mojolicious.plugins.mount import Mount
@@ -64,7 +64,7 @@ class App:
         self.detect_import = detect_import
         self.exception_format = exception_format
         self.home = Path(home) if home is not None else caller_file.parent
-        self.hooks = Hooks()
+        self.hooks = Hooks(APP_HOOKS)
         self.cli = CLI(self)
         self.max_request_size = 16 * 1024 * 1024
         self.mime = Mime()
@@ -198,7 +198,7 @@ class App:
 
         return decorator
 
-    def hook(self, name: str) -> Callable[[Hook], Hook]:
+    def hook(self, name: AppHook) -> Callable[[Hook], Hook]:
         """Register a hook with a decorator.
 
         >>> @app.hook('dispatch:before')

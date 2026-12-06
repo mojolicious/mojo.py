@@ -9,8 +9,10 @@ class Params:
     """Ordered multi-value container for query and form parameters.
 
     >>> params = Params('foo=bar&foo=baz')
-    >>> params.get('foo'), params.get_all('foo')
+    >>> params['foo'], params.get_all('foo')
     ('bar', ['bar', 'baz'])
+    >>> params['foo'] = 'yada'
+    >>> del params['foo']
     """
 
     def __init__(self, init: str | Iterable[tuple[str, str]] | Mapping[str, str] | None = None) -> None:
@@ -30,6 +32,16 @@ class Params:
     def __contains__(self, name: str) -> bool:
         return any(key == name for key, _ in self._pairs)
 
+    def __delitem__(self, name: str) -> None:
+        if name not in self:
+            raise KeyError(name)
+        self.remove(name)
+
+    def __getitem__(self, name: str) -> str:
+        if not (values := self.get_all(name)):
+            raise KeyError(name)
+        return values[0]
+
     def __iter__(self) -> Iterator[tuple[str, str]]:
         return iter(list(self._pairs))
 
@@ -38,6 +50,9 @@ class Params:
 
     def __repr__(self) -> str:
         return f'Params({self._pairs!r})'
+
+    def __setitem__(self, name: str, value: str) -> None:
+        self.set(name, value)
 
     def __str__(self) -> str:
         return urlencode(self._pairs)

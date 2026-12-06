@@ -1,7 +1,7 @@
 """Named async hooks to extend the framework."""
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from mojolicious.util import maybe_await
 
@@ -9,17 +9,28 @@ if TYPE_CHECKING:
     from mojolicious.app import App
 
 type Hook = Callable[..., Any]
+type AppHook = Literal[
+    'app:start', 'app:stop', 'app:warmup', 'command:after', 'command:before', 'command:init', 'dispatch:before',
+    'render:before', 'router:before', 'send:before', 'server:start', 'server:stop', 'static:before'
+]  # fmt: skip
+type UserAgentHook = Literal['request', 'websocket']
+
+APP_HOOKS = frozenset(get_args(AppHook.__value__))
+USER_AGENT_HOOKS = frozenset(get_args(UserAgentHook.__value__))
 
 
 class Hooks:
     """Hook chains, each handler is awaited in order and the first result that is not `None` ends the chain."""
 
-    def __init__(self) -> None:
+    def __init__(self, names: Iterable[str]) -> None:
         self._hooks: dict[str, list[Hook]] = {}
+        self._names = frozenset(names)
         self._lifecycle_score = 0
 
     def add_hook(self, name: str, fn: Hook) -> None:
-        """Add a hook handler."""
+        """Add a hook handler, unknown hook names raise `ValueError`."""
+        if name not in self._names:
+            raise ValueError(f'Unknown hook "{name}"')
         self._hooks.setdefault(name, []).append(fn)
 
     def remove_hook(self, name: str, fn: Hook | None = None) -> None:

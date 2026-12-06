@@ -137,6 +137,8 @@ ctx.req.max_message_size
 ctx.req.max_form_parts
 
 ctx.req.get('Accept')
+ctx.req.headers['Accept']
+ctx.req.query['page']
 ctx.req.cookies.get('name')
 await ctx.req.buffer()
 await ctx.req.text()
@@ -162,6 +164,7 @@ ctx.res.length(100)
 ctx.res.set_cookie('name', 'value', path='/', http_only=True, same_site='lax')
 await ctx.res.send('Hello World!')
 ctx.res.headers
+ctx.res.headers['X-Header'] = 'value'
 ctx.res.is_sent
 ctx.res.status_code
 ```

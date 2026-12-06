@@ -206,7 +206,7 @@ class Validation:
         if name is None or name in self._errors or name not in self.output:
             return self
         fn = self.validator.checks[check]
-        for value in self.every_param(name):
+        for value in self.get_all(name):
             if not fn(self, name, value, *args):
                 del self.output[name]
                 self._errors[name] = [check, *args]
@@ -229,7 +229,7 @@ class Validation:
         """Get the failed check and its arguments for a field."""
         return self._errors.get(name)
 
-    def every_param(self, name: str | None = None) -> list[Value]:
+    def get_all(self, name: str | None = None) -> list[Value]:
         """Get all validated values of a field, or of the current field."""
         name = name or self.topic
         if name is None or (value := self.output.get(name)) is None:
@@ -284,9 +284,9 @@ class Validation:
             self.output[name] = values[0] if len(values) == 1 else values
         return self
 
-    def param(self, name: str | None = None) -> Value | None:
+    def get(self, name: str | None = None) -> Value | None:
         """Get the last validated value of a field, or of the current field."""
-        values = self.every_param(name)
+        values = self.get_all(name)
         return values[-1] if values else None
 
     @property

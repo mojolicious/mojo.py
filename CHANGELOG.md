@@ -7,12 +7,15 @@
 
   * Added `ctx.on_finish()`, to register functions that get called once the response has been sent or the client has
     disconnected.
+  * Added `[]` access to `Headers` and `Params`, like `ctx.req.headers['Accept']` and `ctx.req.query['page']`.
 
 ### Incompatible Changes
 
   * Removed `EventEmitter`, `ctx.on('finish', fn)` has been replaced with `ctx.on_finish(fn)`, and WebSocket `message`
     and `close` events as well as `ws.listen()` have been removed in favor of `async for message in ws`,
     `ws.close_code` and `ws.close_reason`.
+  * Unknown hook names now raise a `ValueError`, to catch typos.
+  * Renamed `v.param()` and `v.every_param()` to `v.get()` and `v.get_all()`, for consistency with `Params`.
 
 ## v0.0.3 (2026-12-06)
 

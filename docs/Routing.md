@@ -421,7 +421,7 @@ Reusable conditions are best shipped as [plugins](Cookbook.md#plugins) that call
 ### Hooks
 
 Hooks run at specific points during the request lifecycle, returning `True` from a `dispatch:before` or
-`router:before` hook means the request has been handled.
+`router:before` hook means the request has been handled. Unknown hook names raise a `ValueError`.
 
 ```python
 @app.hook('dispatch:before')

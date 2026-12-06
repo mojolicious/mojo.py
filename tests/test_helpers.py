@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from mojolicious import App, Markup
+from mojolicious import App, Markup, UserAgent
 from mojolicious.hooks import Hooks
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
@@ -210,7 +210,7 @@ class TestHooks:
             t.get_ok('/replace').body_is('Replaced')
 
     def test_hook_chains(self):
-        hooks = Hooks()
+        hooks = Hooks({'test'})
         calls: list[str] = []
 
         def one(*args: Any) -> None:
@@ -226,6 +226,12 @@ class TestHooks:
         hooks.remove_hook('test')
         asyncio.run(hooks.run_hook('test'))
         assert calls == ['two']
+
+    def test_unknown_hooks(self):
+        with pytest.raises(ValueError, match='Unknown hook "send:befor"'):
+            App().hook('send:befor')(print)  # pyright: ignore[reportArgumentType]
+        with pytest.raises(ValueError, match='Unknown hook "response"'):
+            UserAgent().add_hook('response', lambda ua, options: None)  # pyright: ignore[reportArgumentType]
 
     def test_warmup_hook(self, t):
         assert t.app.models.events.count('warmup') == 1

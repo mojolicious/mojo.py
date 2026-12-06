@@ -440,9 +440,9 @@ async def index(ctx):
     if v.has_data:
         v.required('user', 'trim')
         v.required('pass')
-        if not v.has_error() and ctx.models.users.check(v.param('user'), v.param('pass')):
+        if not v.has_error() and ctx.models.users.check(v.get('user'), v.get('pass')):
             # Store username in session and redirect with a 302 response
-            ctx.session['user'] = v.param('user')
+            ctx.session['user'] = v.get('user')
             ctx.flash['message'] = 'Thanks for logging in.'
             return await ctx.redirect_to('protected')
 
@@ -575,8 +575,8 @@ async def index(ctx):
     if v.has_data:
         v.required('user', 'trim')
         v.required('pass')
-        if not v.has_error() and ctx.models.users.check(v.param('user'), v.param('pass')):
-            ctx.session['user'] = v.param('user')
+        if not v.has_error() and ctx.models.users.check(v.get('user'), v.get('pass')):
+            ctx.session['user'] = v.get('user')
             ctx.flash['message'] = 'Thanks for logging in.'
             return await ctx.redirect_to('protected')
 

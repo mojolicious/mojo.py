@@ -439,7 +439,7 @@ async def login(ctx):
     v.required('user', 'trim').size(1, 20)
     if v.has_error():
         return await ctx.render(view='login', status=400)
-    ctx.session['user'] = v.param('user')
+    ctx.session['user'] = v.get('user')
     await ctx.redirect_to('index')
 ```
 

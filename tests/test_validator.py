@@ -18,7 +18,7 @@ class TestValidator:
         v = validator.validation({**data, 'pw2': ['x']})
         assert v.required('name', 'trim').size(1, 5).like(r'^[a-z]+$').is_valid()
         assert v.required('age').num(0, 150).check('even').is_valid()
-        assert v.optional('tags', 'comma_separated').in_('a', 'b', 'c').every_param() == ['a', 'b', 'c']
+        assert v.optional('tags', 'comma_separated').in_('a', 'b', 'c').get_all() == ['a', 'b', 'c']
         assert not v.optional('empty').is_valid()
         v.required('odd').check('even')
         v.required('missing')
@@ -82,12 +82,12 @@ class TestValidator:
         upload = Upload('file', 'a.txt', 'text/plain')
         v = validator.validation({'name': ['sri'], 'file': [upload], 'num': ['abc']})
         assert v.has_data
-        assert v.required('name', 'upper').param() == 'SRI'
+        assert v.required('name', 'upper').get() == 'SRI'
         assert v.required('file').upload().size(0, 10).is_valid()
         assert not v.required('num').num().is_valid()
         # Too many digits for an integer
         assert not validator.validation({'num': ['1' * 5000]}).required('num').num().is_valid()
-        assert v.every_param('missing') == []
+        assert v.get_all('missing') == []
         assert not validator.validation({}).has_data
         upload.close()
         with pytest.raises(ValueError, match='Schema needs a name'):

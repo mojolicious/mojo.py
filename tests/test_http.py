@@ -94,6 +94,18 @@ class TestHeaders:
         assert str(Headers([('A', '1')])) == 'A: 1\r\n\r\n'
         assert Headers([('Connection', 'close'), ('Host', 'x')]).dehop().to_dict() == {'Host': 'x'}
 
+    def test_item_access(self):
+        headers = Headers([('X-Test', 'a'), ('x-test', 'b')])
+        assert headers['X-TEST'] == 'a, b'
+        headers['Content-Type'] = 'text/html'
+        assert headers.get('content-type') == 'text/html'
+        del headers['content-type']
+        assert 'Content-Type' not in headers
+        with pytest.raises(KeyError):
+            headers['Content-Type']
+        with pytest.raises(KeyError):
+            del headers['Content-Type']
+
     def test_links(self):
         headers = Headers().set_links({'next': '/2', 'prev': '/0'})
         assert headers.get('Link') == '</2>; rel="next", </0>; rel="prev"'
@@ -118,6 +130,19 @@ class TestParams:
         assert repr(params) == "Params([('a', '1'), ('b', '2')])"
         assert str(params.set('a', '3')) == 'b=2&a=3'
         assert not Params()
+
+    def test_item_access(self):
+        params = Params('a=1&b=2&a=3&c=')
+        assert params['a'] == '1'
+        assert params['c'] == ''
+        params['a'] = '4'
+        assert params.get_all('a') == ['4']
+        del params['a']
+        assert 'a' not in params
+        with pytest.raises(KeyError):
+            params['a']
+        with pytest.raises(KeyError):
+            del params['a']
 
 
 class TestCookies:

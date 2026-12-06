@@ -185,7 +185,7 @@ async def save(ctx):
     v.required('name', 'trim').size(2, 5)
     if v.has_error():
         return await ctx.render(view='form', status=400)
-    await ctx.render(text=f'Saved {v.param("name")}')
+    await ctx.render(text=f'Saved {v.get("name")}')
 
 
 @app.post('/schema')
