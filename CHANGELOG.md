@@ -1,6 +1,8 @@
 
 # Changelog
 
+## v0.0.5 (unreleased)
+
 ## v0.0.4 (2026-12-08)
 
 ### Features
