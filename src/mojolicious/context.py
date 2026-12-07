@@ -521,7 +521,11 @@ class Context:
 
     async def _finished(self) -> None:
         for fn in list(self._finish_callbacks):
-            await maybe_await(fn())
+            # One failing callback must not keep the others from releasing their resources
+            try:
+                await maybe_await(fn())
+            except Exception:
+                self.log.exception('Exception in finish callback')
 
     def _close_sse(self) -> None:
         self.finish_sse()

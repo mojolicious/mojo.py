@@ -78,6 +78,12 @@ class TestHelpers:
         assert ctx.res.headers.get('Last-Modified') == header
         assert ctx.is_fresh(last_modified=modified + timedelta(seconds=1)) is False
 
+    def test_is_fresh_ignores_modified_since_with_none_match(self):
+        # "If-None-Match" decides alone, even if there is no ETag to compare it with (RFC 9110)
+        headers = [('If-None-Match', '"x"'), ('If-Modified-Since', 'Thu, 01 Jan 2099 00:00:00 GMT')]
+        ctx = App().new_mock_context(headers=headers)
+        assert ctx.is_fresh(last_modified=datetime(2020, 1, 1, tzinfo=UTC)) is False
+
     def test_timing(self, t):
         t.get_ok('/timing').json_is({'elapsed': True, 'none': None, 'rps': 2.0})
         assert t.res.headers.get_all('Server-Timing') == ['test;desc="Test";dur=1.5, miss']

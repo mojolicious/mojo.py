@@ -106,6 +106,9 @@
   * Fixed `ctx.is_fresh()` failing with a `500` server error for `last_modified` values without time zone.
   * Fixed `_method` values containing `:` being able to change the routes cached for other paths.
   * Fixed the proxy helpers sending `Content-Length: 0` for `HEAD` requests, the upstream headers are used now.
+  * Fixed `ctx.is_fresh()` using `If-Modified-Since` when `If-None-Match` was present but no `etag` was passed.
+  * Fixed popular routes being evicted from the routing cache by many distinct paths, like `/user/:id` with many ids,
+    the least recently used entries are removed first now.
 
 ### Incompatible Changes
 

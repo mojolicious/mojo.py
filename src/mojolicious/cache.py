@@ -4,7 +4,7 @@ from collections.abc import Hashable
 
 
 class Cache[T]:
-    """Cache with a maximum size, the oldest entries are removed first."""
+    """Cache with a maximum size, the least recently used entries are removed first."""
 
     def __init__(self, max_size: int = 100) -> None:
         self.max_size = max_size
@@ -15,7 +15,10 @@ class Cache[T]:
 
     def get(self, key: Hashable) -> T | None:
         """Get a cached value."""
-        return self._entries.get(key)
+        # Moved to the end, so popular entries survive many distinct keys (like "/user/:id" paths)
+        if (value := self._entries.pop(key, None)) is not None:
+            self._entries[key] = value
+        return value
 
     def set(self, key: Hashable, value: T) -> None:
         """Cache a value."""

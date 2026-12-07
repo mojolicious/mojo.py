@@ -239,6 +239,22 @@ class TestASGI:
         assert sent[-1]['body'] == b'Hello'
         assert events == ['rendered', 'sync', 'async']
 
+    def test_on_finish_exception(self, caplog):
+        """A failing finish callback is logged, and the callbacks after it still get called."""
+        app = App()
+        events: list[str] = []
+
+        @app.get('/')
+        async def index(ctx):
+            ctx.on_finish(lambda: 1 / 0)
+            ctx.on_finish(lambda: events.append('released'))
+            await ctx.render(text='Hello')
+
+        sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
+        assert sent[-1]['body'] == b'Hello'
+        assert events == ['released']
+        assert 'Exception in finish callback' in caplog.text
+
     def test_head_with_sse(self):
         """Responses to HEAD requests are complete after the headers, actions waiting to send events get cancelled."""
         app = App()

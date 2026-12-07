@@ -24,6 +24,10 @@ class TestUtil:
         assert cache.get('a') is None
         cache.set('c', 4)
         assert (cache.get('b'), cache.get('c')) == (2, 4)
+        # Least recently used entries are removed first
+        cache.get('b')
+        cache.set('d', 5)
+        assert (cache.get('b'), cache.get('c'), cache.get('d')) == (2, None, 5)
         disabled: Cache[int] = Cache(max_size=0)
         disabled.set('a', 1)
         assert disabled.get('a') is None

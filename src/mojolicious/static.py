@@ -77,9 +77,9 @@ class Static:
             res.set('Last-Modified', format_datetime(last_modified, usegmt=True))
 
         # Weak comparison, because proxies like nginx turn ETags into weak ones when compressing responses
-        if etag is not None and (if_none_match := req.get('If-None-Match')) is not None:
-            # "If-Modified-Since" must be ignored when "If-None-Match" is present (RFC 9110)
-            return any(
+        # "If-Modified-Since" must be ignored when "If-None-Match" is present, even without an ETag (RFC 9110)
+        if (if_none_match := req.get('If-None-Match')) is not None:
+            return etag is not None and any(
                 match.removeprefix('W/').replace('"', '') in (etag, '*')
                 for match in re.split(r'\s*,\s*', if_none_match)
             )
