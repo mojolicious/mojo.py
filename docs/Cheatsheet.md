@@ -194,6 +194,7 @@ ctx.res.status_code
 |---|---|---|
 | `command:before` | `app, args` | Before a command runs |
 | `command:init` | `app, args` | After commands have been loaded |
+| `app:warmup` | `app` | Caches have been warmed up during startup |
 | `server:start` | `app` | A server has been started |
 | `app:start` | `app` | Application startup |
 | `server:stop` | `app` | A server has been stopped |

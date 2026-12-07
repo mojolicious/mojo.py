@@ -110,9 +110,8 @@ web server in the form of cookies.
 Set-Cookie: mojolicious=base64(json(session))--hmac-sha256(base64(json(session)))
 ```
 
-In Mojolicious however we are taking this concept one step further by storing everything JSON serialized and Base64
-encoded in HMAC-SHA256 signed cookies, which is more compatible with the REST philosophy and reduces infrastructure
-requirements. With `app.session.encrypted = True` the cookies are encrypted with AES-GCM instead, which requires the
+Mojolicious, like the default sessions of Flask, stores everything JSON serialized and Base64 encoded in HMAC-SHA256
+signed cookies instead, which is more compatible with the REST philosophy and reduces infrastructure requirements. With `app.session.encrypted = True` the cookies are encrypted with AES-GCM instead, which requires the
 `mojolicious[encrypted]` extra.
 
 ### Test-Driven Development
@@ -195,7 +194,7 @@ async def index(ctx):
 app.start()
 ```
 
-The built-in web server makes working on your application a lot of fun thanks to automatic reloading.
+The `server` command can restart your application automatically whenever a file changes.
 
 ```
 $ python app.py server --reload
@@ -290,8 +289,7 @@ The method `ctx.params()` is used to access query parameters and `POST` paramete
 
 ### Testing
 
-In Mojolicious we take testing very seriously and try to make it a pleasant experience. The test user-agent starts your
-application with a real web server, and has many fun state-of-the-art features such as CSS selectors.
+The test user-agent starts your application with a real web server, and can check HTML responses with CSS selectors.
 
 ```
 $ mkdir tests

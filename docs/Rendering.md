@@ -13,7 +13,7 @@ data encoding modules.
 ```
 {'text': 'Hello.'}                 -> 200 OK, text/plain, 'Hello.'
 {'json': {'x': 3}}                 -> 200 OK, application/json, '{"x":3}'
-{'text': 'Oops.', 'status': '410'} -> 410 Gone, text/plain, 'Oops.'
+{'text': 'Oops.', 'status': 410}   -> 410 Gone, text/plain, 'Oops.'
 ```
 
 Views can be automatically detected if enough information is provided by the developer or routes. View names are
@@ -282,8 +282,28 @@ Hello World!
 </html>
 ```
 
-The layout can also be selected with the `layout` option of `render()`. For more complex page structures all the
-template inheritance features of Jinja work as well, like `{% extends 'base.html.jinja' %}`.
+The layout can also be selected with the `layout` option of `render()`.
+
+### Template Inheritance
+
+If you prefer the template inheritance you know from Jinja, that works just as well as layouts. The Jinja tags
+`{% extends %}` and `{% block %}` allow you to build skeleton views with named blocks that child views can override,
+with names relative to the view directories.
+
+```html+jinja
+{# views/first.html.jinja #}
+<!DOCTYPE html>
+<html>
+  <head><title>Hello</title></head>
+  <body>{% block content %}Hello World!{% endblock %}</body>
+</html>
+```
+
+```html+jinja
+{# views/second.html.jinja #}
+{% extends 'first.html.jinja' %}
+{% block content %}Hello Mojo!{% endblock %}
+```
 
 ### Content Blocks
 
@@ -508,28 +528,6 @@ async def word(ctx):
 
 ## Advanced
 
-### Template Inheritance
-
-Inheritance takes the layout concept one step further, the Jinja tags `{% extends %}` and `{% block %}` allow you to
-build skeleton views with named blocks that child views can override.
-
-```html+jinja
-{# views/first.html.jinja #}
-<!DOCTYPE html>
-<html>
-  <head><title>Hello</title></head>
-  <body>{% block content %}Hello World!{% endblock %}</body>
-</html>
-```
-
-```html+jinja
-{# views/second.html.jinja #}
-{% extends 'first.html.jinja' %}
-{% block content %}Hello Mojo!{% endblock %}
-```
-
-This chain could go on and on to allow a very high level of view reuse.
-
 ### Custom Responses
 
 ```python
@@ -593,12 +591,13 @@ can be changed with `app.renderer.auto_compress` and `app.renderer.min_compress_
 ### Customizing Jinja
 
 The Jinja environment is available as `app.renderer.engines['jinja'].env`, and can be customized before the first
-template gets rendered, for example to remove the whitespace around block tags, or to change the template syntax.
+template gets rendered. It has `trim_blocks`, `lstrip_blocks`, and `keep_trailing_newline` enabled, unlike the Jinja
+defaults, so block tags don't leave empty lines behind. You can turn them off again, or change the template syntax.
 
 ```python
 env = app.renderer.engines['jinja'].env
-env.trim_blocks = True
-env.lstrip_blocks = True
+env.trim_blocks = False
+env.lstrip_blocks = False
 ```
 
 ### Helper Plugins

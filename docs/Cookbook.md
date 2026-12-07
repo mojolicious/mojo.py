@@ -146,7 +146,7 @@ app.middleware(CORSMiddleware, allow_origins=['https://example.com'])
 ```
 
 Writing your own middleware is easy too, it is just a function that wraps an ASGI application. The first middleware
-added is the outermost, so it sees requests first and responses last, like with Plack::Builder in Perl.
+added is the outermost, so it sees requests first and responses last.
 
 ```python
 def powered_by(asgi_app, *, name='Mojolicious'):
@@ -233,7 +233,9 @@ def test_api():
 ```
 
 Mounted applications that are not Mojolicious applications are completely separate, they do not share sessions,
-secrets, helpers, or route names with your application.
+secrets, helpers, or route names with your application. Mounted Mojolicious applications use the `secrets` and
+`max_request_size` of your application, so they can read its session cookies, but helpers and route names stay
+separate.
 
 ### Mounting WSGI Applications
 
@@ -354,7 +356,8 @@ JSON documents can be validated with `ctx.schema()`, as shown in the [Introducti
 ### Large File Uploads
 
 Request bodies are limited to `app.max_request_size` (16 MiB by default), but the limit can be changed for each
-request. By reading the body as a stream, large uploads never have to fit into memory. Form bodies are also limited to
+request. With `ctx.req.save()` the body is streamed to a file, so large uploads never have to fit into memory, and
+the event loop is not blocked by file writes. Form bodies are also limited to
 `ctx.req.max_form_parts` (1000 fields and uploads by default), because many tiny fields cost far more memory and time
 than their size suggests.
 
@@ -366,10 +369,7 @@ from pathlib import Path
 async def upload(ctx):
     ctx.req.max_message_size = 1024**3
     # Never trust file names from clients
-    path = ctx.home / 'uploads' / Path(ctx.stash['name']).name
-    with path.open('wb') as file:
-        async for chunk in ctx.req:
-            file.write(chunk)
+    await ctx.req.save(ctx.home / 'uploads' / Path(ctx.stash['name']).name)
     await ctx.render(text='Uploaded')
 ```
 
@@ -610,29 +610,34 @@ async def titles(ctx):
 
 ### Web Scraping
 
-Scraping information from websites has never been this much fun before, the HTML/XML parser with CSS selectors is
-built right in.
+The HTML/XML parser with CSS selectors is built right in, so no extra parsing library is needed.
 
 ```python
+import asyncio
+
 from mojolicious import UserAgent
 
-async with UserAgent() as ua:
-    res = await ua.get('https://docs.mojolicious.org')
-    dom = await res.html()
-    for link in dom.find('a[href]'):
-        print(link.text(), link.attr['href'])
+
+async def main():
+    async with UserAgent() as ua:
+        res = await ua.get('https://docs.mojolicious.org')
+        dom = await res.html()
+        for link in dom.find('a[href]'):
+            print(link.text(), link.attr['href'])
+
+
+asyncio.run(main())
 ```
 
 ### Large File Downloads
 
-Response bodies are limited to 2 GiB by default, with `stream=True` large downloads never have to fit into memory.
+Response bodies are limited to 2 GiB by default, with `stream=True` and `res.save()` large downloads are written
+straight to a file, without having to fit into memory.
 
 ```python
 async with UserAgent(max_response_size=10 * 1024**3) as ua:
     res = await ua.get('https://example.com/large.iso', stream=True)
-    with open('large.iso', 'wb') as file:
-        async for chunk in res:
-            file.write(chunk)
+    await res.save('large.iso')
 ```
 
 ### Proxy

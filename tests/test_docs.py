@@ -169,7 +169,8 @@ class TestRendering:
             t.post_ok('/word', form={'word': ' Otto '}).body_is('Valid word.')
             t.post_ok('/word', form={'word': 'Mojo'}).body_is('Invalid word.')
 
-            t.get_ok('/blocks').body_is('<ul>\n  <li>1</li>\n</ul>')
+            # The guide turns off the whitespace control that is enabled by default
+            t.get_ok('/blocks').body_is('<ul>\n  \n  <li>1</li>\n  \n</ul>')
 
 
 class TestGrowing:

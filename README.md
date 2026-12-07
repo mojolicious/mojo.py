@@ -26,7 +26,7 @@ join us on [IRC](https://web.libera.chat/#mojo).
   applications.
   * Powerful out of the box with RESTful routes, WebSockets, Server-Sent Events, plugins, commands, logging,
     [Jinja2](https://jinja.palletsprojects.com) templates, content negotiation, session management, form and JSON
-    validation, testing framework, static file server, first class Unicode support and much more for you to discover.
+    validation, testing framework, static file server and much more for you to discover.
 * A powerful **web development toolkit**, that you can use for all kinds of applications, independently of the web
   framework.
   * HTTP and WebSocket client with support for HTTPS/WSS, cookies, redirects, urlencoded/multi-part forms, file

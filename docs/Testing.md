@@ -5,9 +5,9 @@ An introduction to testing Mojolicious applications with [pytest](https://pytest
 
 ## Concepts
 
-### Test-Driven Development
+### Real Web Server
 
-Testing is an essential part of every web application. The test user-agent starts your application with a real web
+The test user-agent starts your application with a real web
 server on a random port, so tests exercise exactly the same code paths as production traffic, including WebSockets
 and Server-Sent Events.
 
@@ -41,7 +41,9 @@ def t():
         yield t
 ```
 
-Use `scope='module'` to share one server between all tests of a module, which is a lot faster.
+Use `scope='module'` to share one server between all tests of a module, which is a lot faster. Just remember that
+the test user-agent keeps cookies, so sessions then carry over from one test to the next, unless you call
+`reset_session()`.
 
 ### Requests
 

@@ -10,20 +10,6 @@ There are two variants of Mojolicious applications, both share the same features
 in this guide, and well-structured applications with controllers, models, views, and tests. The [Growing](Growing.md)
 guide shows how to turn one into the other.
 
-```python
-from mojolicious import App
-
-app = App()
-
-
-@app.get('/')
-async def index(ctx):
-    await ctx.render(text='Hello World!')
-
-
-app.start()
-```
-
 Every application is also an ASGI application, so you can use the built-in commands, or any ASGI server you like.
 
 ```
@@ -190,8 +176,8 @@ $ python app.py get -X PUT -b '{"message":"Hello Mojo!"}' /reverse
 
 ## Built-in Exception and Not Found Pages
 
-During development you will encounter these pages whenever you make a mistake, they are gorgeous and contain a lot of
-valuable information that will aid you in debugging your application.
+During development you will encounter these pages whenever you make a mistake, they contain a lot of valuable
+information that will aid you in debugging your application.
 
 ```python
 # Not found (404)
@@ -536,16 +522,16 @@ async def detect(ctx):
     await ctx.respond_to(
         html={'inline': '<p>Detected HTML.</p>'},
         txt={'text': 'Detected text.'},
-        any={'text': 'Unsupported format.', 'status': 204},
+        any={'text': 'Unsupported format.', 'status': 406},
     )
 ```
 
 And just like with placeholders you can use a default value to make the extension optional.
 
 ```python
-# /hello
-# /hello.json
-# /hello.txt
+# /greeting
+# /greeting.json
+# /greeting.txt
 @app.get('/greeting', ext=['json', 'txt']).to(ext='txt')
 async def greeting(ctx):
     if ctx.stash['ext'] == 'json':
@@ -559,10 +545,10 @@ For resources with different representations and that require truly RESTful cont
 `ctx.respond_to()`, which considers the extension and the `Accept` header.
 
 ```python
-# /hello (Accept: application/json)
-# /hello (Accept: application/xml)
-# /hello.json
-# /hello.xml
+# /negotiate (Accept: application/json)
+# /negotiate (Accept: application/xml)
+# /negotiate.json
+# /negotiate.xml
 @app.get('/negotiate', ext=['json', 'xml']).to(ext=None)
 async def negotiate(ctx):
     await ctx.respond_to(
@@ -588,7 +574,7 @@ $ echo 'Hello World!' > public/test.txt
 $ curl http://127.0.0.1:3000/static/test.txt
 ```
 
-Content negotiation with `Range`, `If-None-Match`, and `If-Modified-Since` headers is supported as well, and can be
+Range requests and conditional GET with `Range`, `If-None-Match`, and `If-Modified-Since` headers are supported as well, and can be
 tested very easily with the `get` command.
 
 ```
@@ -755,7 +741,7 @@ For more information about the user-agent see also the [User-Agent](User-Agent.m
 
 ## WebSockets
 
-WebSocket applications have never been this simple before. Just accept the connection and iterate over the messages.
+For WebSocket applications you just accept the connection and iterate over the messages.
 
 ```python
 @app.websocket('/echo')

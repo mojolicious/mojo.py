@@ -104,7 +104,7 @@ especially useful for manually matching file names with extensions.
 /music/song.mp3     -> /music/#filename -> {'filename': 'song.mp3'}
 ```
 
-Wildcard placeholders match absolutely everything, including `/` and `.`, similar to the regular expression `(.+)`.
+Wildcard placeholders match absolutely everything, including `/` and `.`, similar to the regular expression `(.*)`.
 They can be useful for manually matching entire file paths.
 
 ```
@@ -439,6 +439,7 @@ async def maintenance(ctx):
 | `router:before` | `ctx` | Before the router, return `True` to handle the request |
 | `render:before` | `ctx, options` | Before content is rendered, options can be modified |
 | `send:before` | `ctx, body` | Before the response is sent, return a value to replace the body |
+| `app:warmup` | `app` | Caches have been warmed up during startup, before `server:start` |
 | `app:start` | `app` | Application startup, also `app.on_start` |
 | `app:stop` | `app` | Application shutdown, also `app.on_stop` |
 | `server:start` | `app` | A server has been started |

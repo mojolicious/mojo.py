@@ -532,3 +532,10 @@ def test_mock_context():
     assert ctx.greeting('test') == 'Hello test!'
     assert re.fullmatch(r'\d+-[0-9a-z]{6}', ctx.req.request_id)
     assert asyncio.run(ctx.tags.link_to('welcome', 'Example')) == '<a href="/example">Example</a>'
+
+
+def test_test_ua_restores_exception_format():
+    fresh = App(exception_format='json')
+    with fresh.test_ua():
+        assert fresh.exception_format == 'txt'
+    assert fresh.exception_format == 'json'

@@ -5,10 +5,13 @@
 
 Mojolicious is currently highly experimental, and until the 1.0 release APIs can still change without warning.
 
-From 1.0 onward, applications should keep working for a decade, just like many Perl Mojolicious applications have.
-Features will then only be removed after a deprecation period of at least 12 months, during which they issue
-`DeprecationWarning` warnings, and all breaking changes are listed in the changelog. Mojolicious supports CPython 3.12
-and newer, and support for a Python version is only dropped after it has reached its end of life.
+From 1.0 onward, we will always deprecate a feature for at least 3 months, during which it issues `DeprecationWarning`
+warnings, before removing or changing it in incompatible ways between major releases. New features can however be
+marked as experimental to explicitly exclude them from these rules. So, as long as you are not using anything marked
+experimental, untested, or undocumented, you can always count on backwards compatibility, everything else would be
+considered a bug. To completely avoid any risk of accidental breakage, we do recommend pinning versions with a lock file,
+like `uv.lock`, for production setups. Mojolicious supports CPython 3.12 and newer, and support for a Python version is
+only dropped after it has reached its end of life.
 
 ## Why are the dependencies hidden?
 
@@ -44,10 +47,11 @@ async def secret(ctx: MyContext):
     await ctx.render(text=ctx.whois())
 ```
 
-## Why do actions need to be async?
+## Do actions need to be async?
 
-Actions can also be normal functions, but most context methods, like `ctx.render()`, are coroutines. Mojolicious is
-async all the way down, so blocking code should be moved to threads with `asyncio.to_thread()`.
+Actions can also be normal functions, but most context methods, like `ctx.render()`, are coroutines. Unlike in some
+other frameworks, normal functions are not moved to a thread pool, all actions, hooks, and helpers run in the event
+loop. Mojolicious is async all the way down, so blocking code should be moved to threads with `asyncio.to_thread()`.
 
 ## Can I use Mojolicious with my favorite ASGI server?
 

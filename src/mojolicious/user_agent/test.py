@@ -130,6 +130,8 @@ class TestUserAgent:
     __test__ = False
 
     def __init__(self, app: 'App', *, max_redirects: int = 0) -> None:
+        # Restored by "close()", so the application is not changed for code that runs after the tests
+        self._exception_format = app.exception_format
         app.exception_format = 'txt'
         self.app = app
         self.body = b''
@@ -138,7 +140,11 @@ class TestUserAgent:
         self._dom: DOM | None = None
         self._res: UserAgentResponse | None = None
         self._server = TestServer(app)
-        self._server.start()
+        try:
+            self._server.start()
+        except BaseException:
+            app.exception_format = self._exception_format
+            raise
         self._ua = self._server.run(_new_ua(self._server.url, max_redirects))
         self._ws: WebSocket | None = None
         self._ws_task: _WebSocketTask | None = None
@@ -187,8 +193,11 @@ class TestUserAgent:
         if self._ws_task is not None:
             self._run(self._ws_task.stop())
             self._ws_task = None
-        self._run(self._ua.aclose())
-        self._server.stop()
+        try:
+            self._run(self._ua.aclose())
+            self._server.stop()
+        finally:
+            self.app.exception_format = self._exception_format
 
     # Requests
 
