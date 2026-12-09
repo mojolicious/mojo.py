@@ -8,8 +8,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from jsonschema.exceptions import SchemaError
 from jsonschema.protocols import Validator as SchemaValidator
 from jsonschema.validators import validator_for
+from referencing.exceptions import Unresolvable
 
 from mojolicious.body import Upload
 from mojolicious.cache import Cache
@@ -24,7 +26,7 @@ type FilterName = Literal['comma_separated', 'not_empty', 'trim'] | str
 
 @dataclass(slots=True, frozen=True)
 class ValidatorError:
-    """JSON schema validation error."""
+    """JSON schema validation error, the wording of `message` is not part of the stable API."""
 
     instance_path: str
     schema_path: str
@@ -149,14 +151,18 @@ class Validator:
             compiled = self._compile_inline(schema)
 
         def validate(data: Any) -> ValidatorResult:
-            errors = [
-                ValidatorError(
-                    instance_path=_pointer(error.absolute_path),
-                    schema_path=_pointer(error.absolute_schema_path),
-                    message=error.message,
-                )
-                for error in compiled.iter_errors(data)
-            ]
+            try:
+                errors = [
+                    ValidatorError(
+                        instance_path=_pointer(error.absolute_path),
+                        schema_path=_pointer(error.absolute_schema_path),
+                        message=error.message,
+                    )
+                    for error in compiled.iter_errors(data)
+                ]
+            except Unresolvable as error:
+                # References are only resolved during validation
+                raise ValueError(f'Invalid JSON schema: {error}') from error
             return ValidatorResult(errors)
 
         return validate
@@ -180,7 +186,10 @@ class Validator:
     def _compile(schema: Mapping[str, Any]) -> SchemaValidator:
         schema = dict(schema)
         cls = validator_for(schema)
-        cls.check_schema(schema)
+        try:
+            cls.check_schema(schema)
+        except SchemaError as error:
+            raise ValueError(f'Invalid JSON schema: {error.message}') from error
         return cls(schema)
 
 

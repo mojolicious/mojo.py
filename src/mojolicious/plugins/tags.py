@@ -11,10 +11,8 @@ remove it.
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from markupsafe import Markup
-
 from mojolicious.dom import DOM
-from mojolicious.util import maybe_await
+from mojolicious.util import Markup, maybe_await
 
 if TYPE_CHECKING:
     from mojolicious.app import App

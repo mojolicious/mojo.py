@@ -75,7 +75,7 @@ class JinjaEngine:
         for directory in ctx.app.renderer.view_paths:
             if path.is_relative_to(directory):
                 return path.relative_to(directory).as_posix()
-        raise jinja2.TemplateNotFound(str(path))
+        raise LookupError(f'View "{path}" is outside of the view directories')
 
 
 def _autoescape(name: str | None) -> bool:

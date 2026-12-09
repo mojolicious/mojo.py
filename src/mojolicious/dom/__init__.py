@@ -4,8 +4,6 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from markupsafe import Markup
-
 from mojolicious.dom.css import Selector
 from mojolicious.dom.nodes import (
     CDATANode,
@@ -19,6 +17,7 @@ from mojolicious.dom.nodes import (
     TextNode,
 )
 from mojolicious.dom.parser import RAW, parse
+from mojolicious.util import Markup
 
 type Content = str | DOM
 type FormValue = str | list[str] | None

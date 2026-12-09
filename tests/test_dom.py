@@ -4,8 +4,8 @@ import re
 import time
 
 import pytest
-from markupsafe import Markup, escape
 
+from mojolicious import Markup
 from mojolicious.dom import DOM
 
 
@@ -443,7 +443,7 @@ class TestSelectorEdgeCases:
         dom = DOM('<p>Text</p>')
         assert repr(dom) == '<DOM root>'
         assert repr(dom.at('p')) == '<DOM p>'
-        assert escape(dom.at('p')) == '<p>Text</p>'
+        assert Markup.escape(dom.at('p')) == '<p>Text</p>'
         assert dom.parent() is None
         assert dom.at('p').next() is None
         assert dom.at('p').previous() is None

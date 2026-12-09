@@ -283,7 +283,7 @@ class TestBody:
 
     def test_invalid_parsers(self):
         # Broken bodies are a client error, not a server error
-        for method, content in (('json', b'{bad'), ('json', b'\xff'), ('yaml', b'a: [')):
+        for method, content in (('json', b'{bad'), ('json', b'\xff'), ('yaml', b'a: ['), ('yaml', b'a: 2020-13-45')):
             with pytest.raises(HTTPError, match='Invalid') as error:
                 asyncio.run(getattr(self.body([content], []), method)())
             assert error.value.status == 400

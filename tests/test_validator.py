@@ -92,3 +92,10 @@ class TestValidator:
         upload.close()
         with pytest.raises(ValueError, match='Schema needs a name'):
             validator.add_schema({'type': 'object'})
+        # Invalid schemas raise builtin exceptions, not ones from the JSON schema implementation
+        with pytest.raises(ValueError, match='Invalid JSON schema'):
+            validator.add_schema({'type': 'nope'}, 'broken')
+        with pytest.raises(ValueError, match='Invalid JSON schema'):
+            validator.schema({'type': 'nope'})
+        with pytest.raises(ValueError, match='Invalid JSON schema'):
+            validator.schema({'$ref': '#/nope'})({})

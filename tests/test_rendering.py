@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 import pytest
-from jinja2 import TemplateNotFound
 
 from mojolicious import App, HTTPError
 from mojolicious.plugins.helpers import ExceptionInfo
@@ -158,7 +157,7 @@ class TestTemplates:
         with pytest.raises(ValueError, match='inline template or a view path'):
             asyncio.run(engine.render(ctx, RenderOptions()))
         # Files outside of the view directories can't be rendered
-        with pytest.raises(TemplateNotFound, match=r'outside\.html\.jinja'):
+        with pytest.raises(LookupError, match=r'outside\.html\.jinja" is outside of the view directories'):
             asyncio.run(engine.render(ctx, RenderOptions(view_path=Path('/outside.html.jinja'))))
 
     def test_jinja_reload(self, tmp_path: Path):

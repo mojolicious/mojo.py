@@ -11,13 +11,12 @@ from tempfile import SpooledTemporaryFile
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl
 
-import yaml
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from mojolicious.headers import Headers
 from mojolicious.params import Params
-from mojolicious.util import HTTPError
+from mojolicious.util import HTTPError, yaml_load
 
 if TYPE_CHECKING:
     from mojolicious.dom import DOM
@@ -165,8 +164,8 @@ class Body:
         """Parse the body as YAML."""
         content = await self.buffer()
         try:
-            return yaml.safe_load(content)
-        except (yaml.YAMLError, RecursionError) as error:
+            return yaml_load(content)
+        except (ValueError, RecursionError) as error:
             raise self._invalid('YAML') from error
 
     async def _parse_form(self) -> None:

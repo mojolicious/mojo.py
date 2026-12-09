@@ -7,6 +7,9 @@ from http import HTTPStatus
 from typing import Any, cast
 from urllib.parse import quote
 
+import yaml
+from markupsafe import Markup as Markup  # Single import point for every module, so markupsafe could be replaced
+
 
 class HTTPError(Exception):
     """Exception that results in a specific HTTP status code.
@@ -76,3 +79,16 @@ def json_pointer(data: Any, pointer: str) -> tuple[bool, Any]:
         else:
             return False, None
     return True, data
+
+
+def yaml_dump(data: Any) -> str:
+    """Serialize data as YAML, keeping key order and Unicode characters."""
+    return yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
+
+
+def yaml_load(content: str | bytes) -> Any:
+    """Parse YAML, syntax errors raise `ValueError` (like `json.loads()`)."""
+    try:
+        return yaml.safe_load(content)
+    except yaml.YAMLError as error:
+        raise ValueError(str(error)) from error

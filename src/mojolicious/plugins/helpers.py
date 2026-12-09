@@ -9,10 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Unpack
 
-from markupsafe import Markup
-
 from mojolicious.session import sign, verify
-from mojolicious.util import HTTPError, status_message
+from mojolicious.util import HTTPError, Markup, status_message
 from mojolicious.validator import mask_csrf_token
 
 if TYPE_CHECKING:

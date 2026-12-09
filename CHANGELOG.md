@@ -3,6 +3,17 @@
 
 ## v0.0.5 (unreleased)
 
+### Incompatible Changes
+
+  * Errors from dependencies no longer leak into the API, invalid YAML in `yaml_config` and invalid JSON schemas now
+    raise a `ValueError`, and views outside of the view directories a `LookupError`.
+
+### Bug Fixes
+
+  * Fixed YAML request bodies of `UserAgent` sorting keys and escaping Unicode characters, they now match
+    `ctx.render(yaml=...)`.
+  * Fixed invalid dates in YAML request bodies resulting in a `500` response instead of a `400`.
+
 ## v0.0.4 (2026-12-08)
 
 ### Features

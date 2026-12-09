@@ -1,4 +1,4 @@
-"""HTTP and WebSocket user agent, the only module that uses `httpx2`."""
+"""HTTP and WebSocket user agent, the only package that uses `httpx2`."""
 
 import asyncio
 import base64
@@ -14,7 +14,6 @@ from typing import Any, BinaryIO, Literal, TypedDict, Unpack, overload
 
 import httpx2
 import wsproto.events
-import yaml as _yaml
 from httpx2.websockets import (
     AsyncWebSocketSession,
     WebSocketDisconnect,
@@ -27,6 +26,7 @@ from mojolicious.hooks import USER_AGENT_HOOKS, Hooks, UserAgentHook
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET
 from mojolicious.user_agent.response import UserAgentError, UserAgentResponse
+from mojolicious.util import yaml_dump
 from mojolicious.websocket import WebSocket
 
 type FileUpload = Path | tuple[str, bytes] | tuple[str, bytes, str]
@@ -226,7 +226,7 @@ class UserAgent:
                 content = _json.dumps(options.json).encode()
                 request_headers.setdefault('Content-Type', 'application/json')
             elif options.yaml is not UNSET:
-                content = _yaml.safe_dump(options.yaml).encode()
+                content = yaml_dump(options.yaml).encode()
                 request_headers.setdefault('Content-Type', 'text/yaml')
             elif options.files is not None:
                 data = _form_data(options.form)

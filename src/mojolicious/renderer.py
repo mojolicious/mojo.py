@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-import yaml as _yaml
+from mojolicious.util import yaml_dump
 
 if TYPE_CHECKING:
     from mojolicious.context import Context
@@ -125,7 +125,7 @@ class Renderer:
 
         if options.yaml is not UNSET:
             log.trace('Rendering YAML response')
-            output = _yaml.safe_dump(options.yaml, allow_unicode=True, sort_keys=False)
+            output = yaml_dump(options.yaml)
             return RenderResult(output.encode(), options.format or 'yaml')
 
         if options.inline is not None:

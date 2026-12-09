@@ -65,7 +65,7 @@ Requests are expected to succeed, so failed connections fail the test, but any s
 ```python
 def test_headers(t):
     t.get_ok('/').status_is(200).status_isnt(500)
-    t.header_is('Server', 'uvicorn').header_like('Content-Type', r'html').header_exists('Date')
+    t.header_exists('Server').header_like('Content-Type', r'html').header_exists('Date')
     t.type_is('text/html; charset=utf-8').type_unlike(r'json')
 ```
 

@@ -26,6 +26,11 @@ class TestConfig:
         app.plugin(yaml_config, file='my.yml')
         assert app.config == {'json': True, 'yaml': True}
 
+    def test_broken_yaml(self, tmp_path: Path):
+        (tmp_path / 'config.yml').write_text('a: [\n')
+        with pytest.raises(ValueError):
+            App(home=tmp_path).plugin(yaml_config)
+
     def test_mojo_config(self, tmp_path: Path, monkeypatch):
         (tmp_path / 'config.toml').write_text('name = "default"\n')
         (tmp_path / 'test.toml').write_text('name = "test"\n')

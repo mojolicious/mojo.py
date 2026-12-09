@@ -9,13 +9,11 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 from urllib.parse import quote, urlencode
 
-from markupsafe import Markup
-
 from mojolicious.logger import RequestLogger
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET, RenderOptions
 from mojolicious.sse import SSEEvent, build_event
-from mojolicious.util import HTTPError, content_disposition, maybe_await
+from mojolicious.util import HTTPError, Markup, content_disposition, maybe_await
 
 if TYPE_CHECKING:
     from mojolicious.app import App

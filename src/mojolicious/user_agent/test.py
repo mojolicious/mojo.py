@@ -11,14 +11,13 @@ from typing import TYPE_CHECKING, Any, Unpack
 from urllib.parse import urlsplit
 
 import uvicorn
-import yaml
 
 from mojolicious.asgi import startup
 from mojolicious.debug import server_debug
 from mojolicious.sse import SSEEvent
 from mojolicious.user_agent import RequestKwargs, UserAgent, WebSocketKwargs
 from mojolicious.user_agent.response import UserAgentResponse
-from mojolicious.util import json_pointer
+from mojolicious.util import json_pointer, yaml_load
 from mojolicious.websocket import WebSocket, WebSocketClosed
 
 if TYPE_CHECKING:
@@ -325,12 +324,12 @@ class TestUserAgent:
 
     def yaml_has(self, pointer: str) -> 'TestUserAgent':
         """Check if the YAML response contains a value that can be identified with a JSON Pointer."""
-        assert json_pointer(yaml.safe_load(self.body), pointer)[0], f'has value for JSON Pointer "{pointer}"'
+        assert json_pointer(yaml_load(self.body), pointer)[0], f'has value for JSON Pointer "{pointer}"'
         return self
 
     def yaml_is(self, value: Any, pointer: str = '') -> 'TestUserAgent':
         """Check the value extracted from the YAML response with a JSON Pointer, which defaults to the root."""
-        assert json_pointer(yaml.safe_load(self.body), pointer)[1] == value, f'exact match for JSON Pointer "{pointer}"'
+        assert json_pointer(yaml_load(self.body), pointer)[1] == value, f'exact match for JSON Pointer "{pointer}"'
         return self
 
     def json_hasnt(self, pointer: str) -> 'TestUserAgent':

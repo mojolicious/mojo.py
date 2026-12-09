@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import yaml
+from mojolicious.util import yaml_load
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -33,7 +33,7 @@ def json_config(app: 'App', /, *, file: str | Path | None = None) -> dict[str, A
 
 def yaml_config(app: 'App', /, *, file: str | Path | None = None) -> dict[str, Any]:
     """Load a YAML config file, works just like `toml_config`, but defaults to `config.yml`."""
-    return _load(app, file, 'config.yml', yaml.safe_load)
+    return _load(app, file, 'config.yml', yaml_load)
 
 
 def env_config(app: 'App', /, *, prefix: str) -> dict[str, Any]:

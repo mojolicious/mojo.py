@@ -18,7 +18,9 @@ only dropped after it has reached its end of life.
 All dependencies are wrapped by Mojolicious classes, your application only ever sees Mojolicious APIs. That way a
 dependency can be replaced at any time without breaking your application. The deliberate exceptions are ASGI (the
 interface to the rest of the ecosystem), Jinja2 template syntax and its environment for customizations, and
-`markupsafe.Markup`, which are all stable standards.
+`markupsafe.Markup` (always import it as `mojolicious.Markup`), which are all stable standards. Errors from dependencies
+are wrapped too, as `HTTPError`, `UserAgentError`, or builtins like `ValueError` and `LookupError`, but the wording of
+their messages is not part of the stable API.
 
 | Dependency | Used for |
 |---|---|
