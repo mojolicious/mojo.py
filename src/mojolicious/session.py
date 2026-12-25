@@ -47,7 +47,9 @@ class Session:
         if (cookie := ctx.req.cookies.get(self.cookie_name)) is None:
             return None
         secrets = self.app.secrets
-        value = _decrypt(secrets, cookie) if self.encrypted else verify(secrets, self.cookie_name, cookie)
+        value = (
+            _decrypt(secrets, self.cookie_name, cookie) if self.encrypted else verify(secrets, self.cookie_name, cookie)
+        )
         if value is None:
             ctx.log.trace('Session cookie could not be verified')
             return None
@@ -81,7 +83,7 @@ class Session:
 
         value = json.dumps(data, separators=(',', ':'))
         secret = self.app.secrets[0]
-        cookie = _encrypt(secret, value) if self.encrypted else sign(secret, self.cookie_name, value)
+        cookie = _encrypt(secret, self.cookie_name, value) if self.encrypted else sign(secret, self.cookie_name, value)
         ctx.res.set_cookie(
             self.cookie_name,
             cookie,
@@ -143,15 +145,16 @@ def _std_b64decode(data: str) -> bytes:
     return base64.b64decode(data + '=' * (-len(data) % 4), validate=True)
 
 
-def _encrypt(secret: str, value: str) -> str:
+def _encrypt(secret: str, name: str, value: str) -> str:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     nonce = os.urandom(12)
-    encrypted = AESGCM(_key(secret)).encrypt(nonce, value.encode(), None)
+    # The name is authenticated too, like for signed cookies
+    encrypted = AESGCM(_key(secret)).encrypt(nonce, value.encode(), name.encode())
     return f'{_std_b64encode(encrypted)}--{_std_b64encode(nonce)}'
 
 
-def _decrypt(secrets: list[str], cookie: str) -> str | None:
+def _decrypt(secrets: list[str], name: str, cookie: str) -> str | None:
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -160,7 +163,8 @@ def _decrypt(secrets: list[str], cookie: str) -> str | None:
     encrypted, nonce = match.groups()
     for secret in secrets:
         try:
-            return AESGCM(_key(secret)).decrypt(_std_b64decode(nonce), _std_b64decode(encrypted), None).decode()
+            value = AESGCM(_key(secret)).decrypt(_std_b64decode(nonce), _std_b64decode(encrypted), name.encode())
+            return value.decode()
         except (InvalidTag, ValueError):
             continue
     return None

@@ -18,11 +18,16 @@ from mojolicious.dom.nodes import (
 
 _TEXT_RE = re.compile(r'[^<]+', re.DOTALL)
 _DOCTYPE_RE = re.compile(
-    r"""<!DOCTYPE\s*(\w+(?:(?:\s+\w+)?(?:\s+(?:"[^"]*"|'[^']*'))+)?(?:\s+\[.+?\])?\s*)>""", re.DOTALL | re.IGNORECASE
+    r"""<!DOCTYPE\s*(\w+(?:(?:\s+\w+)?(?:\s+(?:"[^"]*"|'[^']*'))+)?(?:\s+\[(?:[^<\]]|<(?!!DOCTYPE)|\](?!\s*>))*+\])?\s*)>""",
+    re.DOTALL | re.IGNORECASE,
 )
 _COMMENT_RE = re.compile(r'<!--(.*?)(?:--!?|(?<=<!--)-?(?=>))>', re.DOTALL)
 _CDATA_RE = re.compile(r'<!\[CDATA\[(.*?)\]\]>', re.DOTALL | re.IGNORECASE)
 _PI_RE = re.compile(r'<\?(.*?)\?>', re.DOTALL)
+# DOCTYPE, CDATA (outside of foreign content) and processing instructions end at the first ">" in HTML
+_HTML_DOCTYPE_RE = re.compile(r'<!DOCTYPE\s*+([^>]*)>', re.IGNORECASE)
+_HTML_CDATA_RE = re.compile(r'<!\[CDATA\[([^>]*?)(?:\]\])?>', re.IGNORECASE)
+_HTML_PI_RE = re.compile(r'<\?([^>]*?)\??>')
 _TAG_ATTR_RE = re.compile(r"""([^<>=\s/0-9.\-][^<>=\s/]*|/)(?:\s*=\s*(?:(["'])(.*?)\2|([^>\s]*)))?\s*""", re.DOTALL)
 _TAG_START_RE = re.compile(r'<(?:(/)\s*)?([^<>\s/0-9.\-][^<>\s/]*)\s*(?:=\s*)?')
 _MARKUP: dict[str, tuple[type[CDATANode | CommentNode | DoctypeNode | PINode], re.Pattern[str]]] = {
@@ -30,6 +35,9 @@ _MARKUP: dict[str, tuple[type[CDATANode | CommentNode | DoctypeNode | PINode], r
     'comment': (CommentNode, _COMMENT_RE),
     'doctype': (DoctypeNode, _DOCTYPE_RE),
     'pi': (PINode, _PI_RE),
+    'html_cdata': (CDATANode, _HTML_CDATA_RE),
+    'html_doctype': (DoctypeNode, _HTML_DOCTYPE_RE),
+    'html_pi': (PINode, _HTML_PI_RE),
 }
 _ATTR_REF_RE = re.compile(r'&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)')
 
@@ -62,18 +70,18 @@ _INTEGRATION = frozenset(['desc', 'foreignobject', 'mi', 'mn', 'mo', 'ms', 'mtex
 # HTML elements with optional end tags and scoping rules
 _TABLE = frozenset(['colgroup', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr'])
 _CLOSE: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    'li': (frozenset(['li']), frozenset(['ul', 'ol'])),
-    'tr': (frozenset(['tr']), frozenset(['table'])),
-    'colgroup': (_TABLE, frozenset(['table'])),
-    'tbody': (_TABLE, frozenset(['table'])),
-    'tfoot': (_TABLE, frozenset(['table'])),
-    'thead': (_TABLE, frozenset(['table'])),
-    'dd': (frozenset(['dd', 'dt']), frozenset(['dl'])),
-    'dt': (frozenset(['dd', 'dt']), frozenset(['dl'])),
-    'rp': (frozenset(['rp', 'rt']), frozenset(['dl'])),
-    'rt': (frozenset(['rp', 'rt']), frozenset(['dl'])),
-    'td': (frozenset(['th', 'td']), frozenset(['table'])),
-    'th': (frozenset(['th', 'td']), frozenset(['table'])),
+    'li': (frozenset(['li']), frozenset(['ul', 'ol']) | _SCOPE),
+    'tr': (frozenset(['tr']), frozenset(['table']) | _SCOPE),
+    'colgroup': (_TABLE, frozenset(['table']) | _SCOPE),
+    'tbody': (_TABLE, frozenset(['table']) | _SCOPE),
+    'tfoot': (_TABLE, frozenset(['table']) | _SCOPE),
+    'thead': (_TABLE, frozenset(['table']) | _SCOPE),
+    'dd': (frozenset(['dd', 'dt']), frozenset(['dl']) | _SCOPE),
+    'dt': (frozenset(['dd', 'dt']), frozenset(['dl']) | _SCOPE),
+    'rp': (frozenset(['rp', 'rt']), frozenset(['ruby']) | _SCOPE),
+    'rt': (frozenset(['rp', 'rt']), frozenset(['ruby']) | _SCOPE),
+    'td': (frozenset(['th', 'td']), frozenset(['table']) | _SCOPE),
+    'th': (frozenset(['th', 'td']), frozenset(['table']) | _SCOPE),
 }
 
 # HTML parent elements that signal no more content when closed, but that are also phrasing content
@@ -115,6 +123,9 @@ class _Parser:
         self.xml = xml
         self.pos = 0
         self.unclosed: set[str] = set()
+        # Offsets of attributes that have already been tried for "<" characters in the attributes of incomplete tags
+        self._incomplete = 0
+        self._tried: set[int] = set()
         # Depth of elements by id, the nodes stay alive in the tree while parsing
         self._depths: dict[int, int] = {}
         # Text is collected and added at once, merging pieces one by one into a text node would be quadratic
@@ -135,18 +146,20 @@ class _Parser:
                 continue
 
             # DOCTYPE, comment, CDATA and processing instruction
-            if (kind := _markup_kind(text, before)) is not None and kind not in self.unclosed:
-                node_type, regex = _MARKUP[kind]
-                if (match := self._match(regex)) is not None:
-                    # DOCTYPE, CDATA (outside of foreign content) and processing instructions end at the first ">"
-                    foreign = xml or kind == 'comment' or (kind == 'cdata' and _foreign(current))
-                    self._flush_text(current)
-                    current.append_child(node_type(match.group(1) if foreign else self._first_gt(before, match)))
-                    continue
+            if (kind := _markup_kind(text, before)) is not None:
+                if not xml and kind != 'comment' and not (kind == 'cdata' and _foreign(current)):
+                    kind = f'html_{kind}'
+                if kind not in self.unclosed:
+                    node_type, regex = _MARKUP[kind]
+                    if (match := self._match(regex)) is not None:
+                        self._flush_text(current)
+                        current.append_child(node_type(match.group(1)))
+                        continue
 
-                # Without an end for this one, there is none for later ones either (DOCTYPE can fail for other reasons)
-                if kind != 'doctype':
-                    self.unclosed.add(kind)
+                    # Without an end for this one, there is none for later ones either (DOCTYPE can fail for other
+                    # reasons in XML)
+                    if kind != 'doctype':
+                        self.unclosed.add(kind)
 
             # Tag
             if (start := self._match(_TAG_START_RE)) is not None:
@@ -170,14 +183,6 @@ class _Parser:
         if self._text:
             current.insert_text(''.join(self._text))
             self._text.clear()
-
-    def _first_gt(self, start: int, match: re.Match[str]) -> str:
-        # DOCTYPE, CDATA and processing instructions end at the first ">" in HTML
-        value = match.group(1)
-        if (index := value.find('>')) < 0:
-            return value
-        self.pos = start + match.group(0).index('>') + 1
-        return value[:index]
 
     def _match(self, regex: re.Pattern[str]) -> re.Match[str] | None:
         if (match := regex.match(self.text, self.pos)) is not None:
@@ -235,7 +240,15 @@ class _Parser:
         # Attributes
         attrs: dict[str, str | None] = {}
         close = False
-        while (attr := self._match(_TAG_ATTR_RE)) is not None:
+        retry = start.start() < self._incomplete
+        while True:
+            # Attributes of incomplete tags only have to be parsed once more, or many "<" characters would be quadratic
+            if retry:
+                if self.pos in self._tried:
+                    break
+                self._tried.add(self.pos)
+            if (attr := self._match(_TAG_ATTR_RE)) is None:
+                break
             name = attr.group(1) if xml else attr.group(1).lower()
             if name == '/':
                 close = True
@@ -245,6 +258,7 @@ class _Parser:
 
         # No full tag
         if not self.text.startswith('>', self.pos):
+            self._incomplete = max(self._incomplete, self.pos)
             return None
         self.pos += 1
         self._flush_text(current)

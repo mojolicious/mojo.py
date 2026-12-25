@@ -221,6 +221,7 @@ class UserAgent:
         data: dict[str, Any] | None = None
         files_data: dict[str, tuple[str, bytes | BinaryIO] | tuple[str, bytes | BinaryIO, str]] | None = None
         handles: list[BinaryIO] = []
+        response: httpx2.Response | None = None
         try:
             if options.json is not UNSET:
                 content = _json.dumps(options.json).encode()
@@ -250,7 +251,10 @@ class UserAgent:
                 await response.aclose()
                 request = self._client.build_request(**redirect)
                 response = await self._client.send(request, stream=True)
-        except httpx2.HTTPError as error:
+        except (httpx2.HTTPError, httpx2.InvalidURL) as error:
+            # Redirects to an invalid URL
+            if response is not None:
+                await response.aclose()
             raise UserAgentError(str(error)) from error
         finally:
             # The request has been sent completely once the response headers have arrived
@@ -306,7 +310,7 @@ class UserAgent:
                 finally:
                     if not ws.is_closed:
                         await ws.close()
-        except httpx2.HTTPError as error:
+        except (httpx2.HTTPError, httpx2.InvalidURL) as error:
             raise UserAgentError(str(error)) from error
         except WebSocketUpgradeError as error:
             raise UserAgentError(f'WebSocket handshake failed with status {error.response.status_code}') from error
@@ -358,7 +362,7 @@ def _redirect(
     if status not in (301, 302, 303, 307, 308) or (location := response.headers.get('Location')) is None:
         return None
     headers = httpx2.Headers(request.headers)
-    for name in ('Authorization', 'Cookie', 'Host', 'Referer'):
+    for name in ('Authorization', 'Cookie', 'Host', 'Proxy-Authorization', 'Referer'):
         headers.pop(name, None)
     url = response.url.join(location)
     if status in (307, 308):

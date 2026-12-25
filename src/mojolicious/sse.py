@@ -56,20 +56,19 @@ def parse_event(buffer: bytes) -> tuple[SSEEvent | None, bytes]:
             continue
         data: list[str] = []
         event = SSEEvent()
-        has_fields = False
         for line in re.split(r'\r\n|\n|\r', block):
             if line.startswith(':') or not line:
                 continue
             name, _, value = line.partition(':')
             value = value.removeprefix(' ')
-            has_fields = True
             if name == 'data':
                 data.append(value)
             elif name == 'event':
-                event.type = value
+                event.type = value or 'message'
             elif name == 'id':
                 event.id = value
-        if has_fields:
+        # Comments and events without data are skipped
+        if data:
             event.text = '\n'.join(data)
             return event, buffer
     return None, buffer

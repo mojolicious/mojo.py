@@ -8,6 +8,11 @@ from typing import Any
 type PlaceholderType = str | re.Pattern[str] | list[str]
 
 
+# Successive standard placeholders followed by a slash, a dot or the end of the pattern
+_SUCCESSIVE_RE = re.compile(r'((?:\(\?P<p\d+>\[\^/\.\]\+\)\??(?:[^\\/()\[?]|\\[^.])*){2,})(?=/|\\\.|\)|$)')
+_STANDARD_RE = re.compile(r'^\(\?P<p\d+>\[\^/\.\]\+\)(\??)')
+
+
 class _Op(Enum):
     PLACEHOLDER = auto()
     RELAXED = auto()
@@ -47,6 +52,8 @@ class Pattern:
     _ast: list[_Token] = field(default_factory=list[_Token], init=False, repr=False)
     # Named groups, so capture groups in constraints and types cannot shift the values of other placeholders
     _groups: dict[str, str] = field(default_factory=dict[str, str], init=False, repr=False)
+    # Regular expression before optimization
+    _source: str = field(default='', init=False, repr=False)
     regex: re.Pattern[str] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -56,7 +63,7 @@ class Pattern:
         """Regular expression the pattern compiles to, without the names of the internal groups, for humans."""
         if self.regex is None:
             self.regex = self._compile(is_endpoint)
-        return re.sub(r'\(\?P<(?:p\d+|ext)>', '(', self.regex.pattern)
+        return re.sub(r'\(\?P<(?:p\d+|ext)>', '(', self._source)
 
     def match(self, path: str, *, is_endpoint: bool) -> dict[str, Any] | None:
         """Match the whole path and return the captured placeholder values."""
@@ -153,7 +160,8 @@ class Pattern:
             regex = rf'\.(?P<ext>{self._compile_type(ext)})'
             parts.append(f'/?(?:{regex})?$' if 'ext' in self.defaults else f'/?{regex}$')
 
-        return re.compile(''.join(parts), re.DOTALL)
+        self._source = ''.join(parts)
+        return re.compile(_SUCCESSIVE_RE.sub(_compile_successive, self._source), re.DOTALL)
 
     @staticmethod
     def _compile_type(value: PlaceholderType) -> str:
@@ -201,3 +209,15 @@ class Pattern:
             self.placeholders.append(name)
 
         ast.reverse()
+
+
+def _compile_successive(match: re.Match[str]) -> str:
+    # Successive standard placeholders can only end in one place, so backtracking would be a waste of time, and the end
+    # of a placeholder is only searched for if everything after it can still match (like in Perl)
+    # shortcut: still quadratic, about 0.3s for a path with 8000 characters, limit the path length if that ever matters
+    regex = rest = ''
+    for num, part in enumerate(reversed(re.split(r'(?=\(\?P<)', match.group(1))[1:])):
+        regex = part + (f'(?={rest})' if num > 1 else '') + regex
+        lazy = _STANDARD_RE.sub(lambda standard: '[^/.]*?' if standard.group(1) else '[^/.]+?', part)
+        rest = f'(?>{lazy}){rest}'
+    return f'(?>{regex})'

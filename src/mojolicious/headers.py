@@ -58,6 +58,7 @@ class Headers:
 
     def append(self, name: str, value: str) -> 'Headers':
         """Append a value to a header. Values are joined with commas, except for `Set-Cookie`."""
+        _check_line_breaks(name, value)
         key = name.lower()
         if key not in self._headers:
             return self.set(name, value)
@@ -104,7 +105,8 @@ class Headers:
         return self
 
     def set(self, name: str, value: str) -> 'Headers':
-        """Replace all values of a header."""
+        """Replace all values of a header, line breaks raise `ValueError`."""
+        _check_line_breaks(name, value)
         self._headers[name.lower()] = (name, [value])
         return self
 
@@ -115,3 +117,9 @@ class Headers:
     def to_dict(self) -> dict[str, str]:
         """Convert headers into a dictionary, multiple values are joined with commas."""
         return {name: ', '.join(values) for name, values in self._headers.values()}
+
+
+def _check_line_breaks(name: str, value: str) -> None:
+    # Line breaks would inject more headers
+    if any(char in part for part in (name, value) for char in '\r\n'):
+        raise ValueError(f'Invalid characters in {name!r} header')

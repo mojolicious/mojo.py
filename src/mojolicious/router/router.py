@@ -105,8 +105,8 @@ class Router(Route):
         raise LookupError(f'Controller "{controller}" does not exist')
 
     def lookup(self, name: str) -> Route | None:
-        """Find a route by name, custom names take precedence over default names. The index is cached, and reset
-        whenever routes are added, removed, or renamed."""
+        """Find a route by name, custom names take precedence over default names. All names are cached by the
+        first lookup, because routes are final once the application has started handling requests."""
         if self._lookup_index is None:
             self._lookup_index = self._build_lookup_index()
         return self._lookup_index.get(name)

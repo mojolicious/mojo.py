@@ -38,12 +38,15 @@ TEMPLATE = """<!DOCTYPE html>
   <body>
     <h1>{{ tags.link_to('hello', 'Say hello', values={'name': 'Mojolicious'}) }}</h1>
     <script>
+      function addMessage(message) {
+        const p = document.createElement('p');
+        p.textContent = message;
+        document.body.append(p);
+      }
       const ws = new WebSocket('{{ url_for('echo') }}');
-      ws.onmessage = event => document.body.insertAdjacentHTML('beforeend', `<p>${event.data}</p>`);
+      ws.onmessage = event => addMessage(event.data);
       ws.onopen = () => ws.send('I ♥ Mojo!');
-      new EventSource('{{ url_for('events') }}').onmessage = event => {
-        document.body.insertAdjacentHTML('beforeend', `<p>${event.data}</p>`);
-      };
+      new EventSource('{{ url_for('events') }}').onmessage = event => addMessage(event.data);
     </script>
   </body>
 </html>

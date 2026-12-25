@@ -29,9 +29,14 @@ def server():
         code, count = int(ctx.stash['code']), int(ctx.stash['count'])
         if count == 0:
             body = await ctx.req.text()
-            headers = {name: ctx.req.get(name) for name in ('Authorization', 'Content-Type', 'X-Custom')}
+            names = ('Authorization', 'Content-Type', 'Proxy-Authorization', 'X-Custom')
+            headers = {name: ctx.req.get(name) for name in names}
             return await ctx.render(json={'method': ctx.req.method, 'body': body, 'headers': headers})
         await ctx.redirect_to('redirects', status=code, code=code, count=count - 1)
+
+    @app.get('/invalid-redirect')
+    async def invalid_redirect(ctx):
+        await ctx.res.status(302).set('Location', 'http://[::1/').send('Invalid')
 
     app.any(['POST', 'PUT'], '/redirect/:code/:count', code=r'\d+', count=r'\d+').to(redirects)
 
@@ -46,22 +51,38 @@ def t(server):
 
 
 class TestUserAgent:
+    def test_invalid_urls(self, t):
+        async def request():
+            async with UserAgent(base_url=t.url, max_redirects=5) as ua:
+                with pytest.raises(UserAgentError, match='Invalid port'):
+                    await ua.get('/invalid-redirect')
+                pool = ua._client._transport._pool  # pyright: ignore[reportAttributeAccessIssue]
+                assert not [connection for connection in pool.connections if not connection.is_idle()]
+                with pytest.raises(UserAgentError, match='Invalid non-printable ASCII character'):
+                    await ua.get('http://a\x00b/')
+                with pytest.raises(UserAgentError, match='Invalid non-printable ASCII character'):
+                    async with ua.websocket('ws://a\x00b/'):
+                        pass
+
+        t.run(request())
+
     def test_redirects(self, t, tmp_path, monkeypatch):
         async def follow(method, status, **options):
             async with UserAgent(base_url=t.url, max_redirects=5) as ua:
                 ua.add_hook('request', lambda ua, options: options.headers.update({'X-Custom': 'yes'}))
+                ua.add_hook('request', lambda ua, options: options.headers.update({'Proxy-Authorization': 'a'}))
                 res = await ua.request(method, f'/redirect/{status}/2', auth='user:pass', **options)
                 return res.status, await res.json()
 
         status, data = t.run(follow('POST', 302, body=b'data', headers={'Content-Type': 'text/plain'}))
         assert status == 200
-        headers = {'Authorization': None, 'Content-Type': None, 'X-Custom': 'yes'}
+        headers = {'Authorization': None, 'Content-Type': None, 'Proxy-Authorization': None, 'X-Custom': 'yes'}
         assert data == {'method': 'GET', 'body': '', 'headers': headers}
         status, data = t.run(follow('PUT', 301, body=b'data'))
         assert data['method'] == 'GET'
         assert data['body'] == ''
         status, data = t.run(follow('POST', 307, body=b'data', headers={'Content-Type': 'text/plain'}))
-        headers = {'Authorization': None, 'Content-Type': 'text/plain', 'X-Custom': 'yes'}
+        headers['Content-Type'] = 'text/plain'
         assert data == {'method': 'POST', 'body': 'data', 'headers': headers}
         status, data = t.run(follow('PUT', 308, body=b'data'))
         assert (data['method'], data['body']) == ('PUT', 'data')

@@ -80,12 +80,13 @@ class UserAgentResponse(Body):
             if not found:
                 continue
             buffer = b''.join(chunks)
-            while True:
-                event, buffer = parse_event(buffer)
-                if event is None:
-                    break
-                yield event
-            chunks = [buffer] if buffer else []
+            position = 0
+            for match in EVENT_END_RE.finditer(buffer):
+                event, _ = parse_event(buffer[position : match.end()])
+                position = match.end()
+                if event is not None:
+                    yield event
+            chunks = [buffer[position:]]
 
     def _invalid(self, kind: str) -> Exception:
         return UserAgentError(f'Invalid {kind} in response')

@@ -102,7 +102,7 @@ async def title(ctx):
 TEMPLATE = """
 <script>
   const ws = new WebSocket('{{ url_for('title') }}');
-  ws.onmessage = event => { document.body.innerHTML += event.data };
+  ws.onmessage = event => { document.body.append(event.data) };
   ws.onopen    = event => { ws.send('https://mojolicious.org') };
 </script>
 """

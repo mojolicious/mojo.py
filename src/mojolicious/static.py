@@ -80,8 +80,7 @@ class Static:
         # "If-Modified-Since" must be ignored when "If-None-Match" is present, even without an ETag (RFC 9110)
         if (if_none_match := req.get('If-None-Match')) is not None:
             return etag is not None and any(
-                match.removeprefix('W/').replace('"', '') in (etag, '*')
-                for match in re.split(r'\s*,\s*', if_none_match)
+                match.strip().removeprefix('W/').replace('"', '') in (etag, '*') for match in if_none_match.split(',')
             )
 
         if last_modified is not None and (if_modified_since := req.get('If-Modified-Since')) is not None:

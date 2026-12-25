@@ -1,7 +1,7 @@
 """CSS selector engine."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal
@@ -78,65 +78,88 @@ class Selector:
 
     def all(self, tree: ParentNode) -> list[ElementNode]:
         """Find all matching elements."""
-        return _select(False, tree, self._ast)
+        return _with_cache(lambda: _select(False, tree, self._ast))
+
+    def filter(self, elements: list[ElementNode]) -> list[ElementNode]:
+        """Find all matching elements in a list of elements from the same tree."""
+        if not elements:
+            return []
+        scope = _scope(elements[0])
+        return _with_cache(lambda: [element for element in elements if _match_list(self._ast, element, scope)])
 
     def first(self, tree: ParentNode) -> ElementNode | None:
         """Find the first matching element."""
-        results = _select(True, tree, self._ast)
+        results = _with_cache(lambda: _select(True, tree, self._ast))
         return results[0] if results else None
 
     def matches(self, element: ElementNode) -> bool:
         """Check if the element matches."""
-        if _SIBLINGS.get() is None:
-            token = _SIBLINGS.set(_Siblings())
-            try:
-                return self.matches(element)
-            finally:
-                _SIBLINGS.reset(token)
-        root = element.root()
-        return _match_list(self._ast, element, root if isinstance(root, ParentNode) else element)
+        return bool(self.filter([element]))
 
 
-class _Siblings:
-    """Sibling elements and their positions, collected once per parent for the duration of a selection, so selectors
-    like "p + p" or ":nth-child()" do not have to collect them again for every element (which would be quadratic)."""
+@dataclass(slots=True)
+class _Nearest:
+    """Search for the first (or last) match in a list of siblings, that continues where it stopped the last time."""
+
+    next: int
+    match: int | None = None
+
+
+class _Cache:
+    """Sibling positions and the results of combinators, collected once for the duration of a selection, so selectors
+    like "p + p", ":nth-child()", ":not(div p)" or ":has(p)" do not have to collect them again for every element (which
+    would be quadratic).
+
+    The keys are ids, because neither the tree nor the compiled selector can change or go away during a selection."""
 
     def __init__(self) -> None:
-        self._groups: dict[tuple[int, str | None], tuple[list[ElementNode], dict[int, int]]] = {}
+        self.ancestors: dict[tuple[int, int, int, int], bool] = {}
+        self.descendants: dict[tuple[int, int, int], bool] = {}
+        self.following: dict[tuple[int, int, int], _Nearest] = {}
+        self.parents: dict[tuple[int, int, int, int], bool] = {}
+        self.preceding: dict[tuple[int, int, int, int], _Nearest] = {}
+        self._siblings: dict[tuple[int, bool], dict[str | None, tuple[list[ElementNode], dict[int, int]]]] = {}
 
     def position(self, node: ElementNode, of_type: bool = False) -> tuple[list[ElementNode], int]:
         """Get the sibling elements (including the node itself), optionally of the same type, and the index of the
         node."""
         if (parent := node.parent) is None:
             return [node], 0
-        key = (id(parent), node.tag if of_type else None)
-        if (group := self._groups.get(key)) is None:
-            elements = [
-                child
-                for child in parent.children
-                if isinstance(child, ElementNode) and (not of_type or child.tag == node.tag)
-            ]
-            group = self._groups[key] = (elements, {id(element): i for i, element in enumerate(elements)})
-        return group[0], group[1][id(node)]
+        key = (id(parent), of_type)
+        if (groups := self._siblings.get(key)) is None:
+            # Grouped by type in one pass, so many different types do not have to be collected one by one
+            groups = self._siblings[key] = {}
+            for child in parent.children:
+                if isinstance(child, ElementNode):
+                    siblings, index = groups.setdefault(child.tag if of_type else None, ([], {}))
+                    index[id(child)] = len(siblings)
+                    siblings.append(child)
+        siblings, index = groups[node.tag if of_type else None]
+        return siblings, index[id(node)]
 
 
-# The tree cannot change during a selection, so positions stay valid until it is over
-_SIBLINGS: ContextVar[_Siblings | None] = ContextVar('_SIBLINGS', default=None)
+_CACHE: ContextVar[_Cache] = ContextVar('_CACHE')
 
 
-def _positions() -> _Siblings:
-    siblings = _SIBLINGS.get()
-    return siblings if siblings is not None else _Siblings()
+def _with_cache[T](fn: Callable[[], T]) -> T:
+    token = _CACHE.set(_Cache())
+    try:
+        return fn()
+    finally:
+        _CACHE.reset(token)
 
 
-def _all_tags(tree: ParentNode) -> list[ElementNode]:
+def _all_tags(tree: ParentNode, seen: set[int] | None = None) -> list[ElementNode]:
     tags: list[ElementNode] = []
     stack = list(reversed(tree.children))
     while stack:
         current = stack.pop()
-        if isinstance(current, ElementNode):
-            tags.append(current)
-            stack.extend(reversed(current.children))
+        if not isinstance(current, ElementNode) or (seen is not None and id(current) in seen):
+            continue
+        if seen is not None:
+            seen.add(id(current))
+        tags.append(current)
+        stack.extend(reversed(current.children))
     return tags
 
 
@@ -147,7 +170,7 @@ def _compile_attr_value(op: str, value: str | None, insensitive: bool) -> re.Pat
     value = re.escape(_unescape(value))
     match op:
         case '~':
-            return re.compile(rf'(?:^|\s+){value}(?:\s+|$)', flags)
+            return re.compile(rf'(?:^|\s){value}(?:\s|$)', flags)
         case '|':
             return re.compile(rf'^{value}(?:-|$)', flags)
         case '*':
@@ -287,26 +310,112 @@ def _evaluate_one(selector: _Complex, tree: ParentNode, scope: ParentNode, pool:
         combinator, compound = selector[index], selector[index + 1]
         if not isinstance(combinator, _Combinator) or not isinstance(compound, _Compound):
             return []
-        if combinator.value == '~':
-            stepped: Iterable[ParentNode] = _following_runs(candidates)
-        else:
-            stepped = (candidate for node in candidates for candidate in _step_forward(combinator.value, node))
-        candidates = _unique(candidate for candidate in stepped if _match_compound(compound, candidate, scope))
+        # The following siblings of a node include those of all later siblings, so only the earliest node of every
+        # parent needs to be expanded, otherwise "p ~ p" would be quadratic
+        nodes = _earliest(candidates) if combinator.value == '~' else candidates
+        candidates = list[ParentNode]()
+        seen: set[int] = set()
+        for node in nodes:
+            for candidate in _step_forward(combinator.value, node, seen):
+                if _match_compound(compound, candidate, scope):
+                    candidates.append(candidate)
     return candidates
 
 
-def _following_runs(nodes: list[ParentNode]) -> list[ElementNode]:
-    # The following siblings of a node include those of all later siblings, so only the earliest node of every parent
-    # needs to be expanded, otherwise "p ~ p" would be quadratic
-    positions = _positions()
-    earliest: dict[int, tuple[list[ElementNode], int]] = {}
+def _earliest(nodes: list[ParentNode]) -> list[ParentNode]:
+    cache = _CACHE.get()
+    earliest: dict[int, tuple[ParentNode, int]] = {}
     for node in nodes:
         if not isinstance(node, ElementNode) or node.parent is None:
             continue
-        siblings, index = positions.position(node)
+        _, index = cache.position(node)
         if (previous := earliest.get(id(node.parent))) is None or index < previous[1]:
-            earliest[id(node.parent)] = (siblings, index)
-    return [sibling for siblings, index in earliest.values() for sibling in siblings[index + 1 :]]
+            earliest[id(node.parent)] = (node, index)
+    return [node for node, _ in earliest.values()]
+
+
+def _has(group: _SelectorList, current: ElementNode, scope: ParentNode) -> bool:
+    # Selectors can start with ":scope", but if it is used anywhere else the whole tree has to be searched
+    if any(_is_scoped(selector) and not _is_relative(selector) for selector in group):
+        return bool(_select(True, current, group))
+    # Relative selectors continue after ":scope"
+    return any(_has_one(selector, current, scope, 2 if _is_relative(selector) else 0) for selector in group)
+
+
+def _has_descendant(selector: _Complex, current: ParentNode, scope: ParentNode, index: int) -> bool:
+    # Iterative, so deeply nested trees don't exceed the recursion limit
+    results = _CACHE.get().descendants
+    if (result := results.get((id(selector), index, id(current)))) is not None:
+        return result
+    visited: list[ParentNode] = [current]
+    stack = list(reversed(current.children))
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, ElementNode):
+            continue
+        known = results.get((id(selector), index, id(node)))
+        if known or _has_match(selector, node, scope, index):
+            # The result is the same for all nodes on the way up
+            parent = node.parent
+            while parent is not None:
+                results[(id(selector), index, id(parent))] = True
+                if parent is current:
+                    break
+                parent = parent.parent
+            return True
+        if known is None:
+            visited.append(node)
+            stack.extend(reversed(node.children))
+    for node in visited:
+        results[(id(selector), index, id(node))] = False
+    return False
+
+
+def _has_match(selector: _Complex, current: ElementNode, scope: ParentNode, index: int) -> bool:
+    compound = selector[index]
+    if not isinstance(compound, _Compound) or not _match_compound(compound, current, scope):
+        return False
+    return index == len(selector) - 1 or _has_one(selector, current, scope, index + 2)
+
+
+def _has_one(selector: _Complex, current: ElementNode, scope: ParentNode, index: int) -> bool:
+    """Propagate forward through combinators until every compound has matched at least one element."""
+    if index >= len(selector):
+        return False
+    combinator = selector[index - 1] if index > 0 else None
+
+    # " " (descendants)
+    if not isinstance(combinator, _Combinator) or combinator.value == ' ':
+        return _has_descendant(selector, current, scope, index)
+
+    # ">" (children only)
+    if combinator.value == '>':
+        return any(
+            isinstance(node, ElementNode) and _has_match(selector, node, scope, index) for node in current.children
+        )
+
+    # "+" (immediately following)
+    cache = _CACHE.get()
+    siblings, position = cache.position(current)
+    if combinator.value == '+':
+        return position + 1 < len(siblings) and _has_match(selector, siblings[position + 1], scope, index)
+
+    # "~" (following siblings, only the last match matters)
+    last = cache.following.setdefault((id(selector), index, id(current.parent)), _Nearest(len(siblings) - 1))
+    while last.match is None and last.next > position:
+        candidate = last.next
+        last.next -= 1
+        if _has_match(selector, siblings[candidate], scope, index):
+            last.match = candidate
+    return last.match is not None and last.match > position
+
+
+def _is_relative(selector: _Complex) -> bool:
+    """Check if the selector starts with ":scope", but does not use it anywhere else."""
+    if len(selector) < 2 or not isinstance(first := selector[0], _Compound) or len(first.simples) != 1:
+        return False
+    simple = first.simples[0]
+    return isinstance(simple, _PseudoClass) and simple.name == 'scope' and not _is_scoped(selector[1:])
 
 
 def _is_scoped(selector: _Complex) -> bool:
@@ -318,7 +427,8 @@ def _is_scoped(selector: _Complex) -> bool:
                 continue
             if simple.name == 'scope':
                 return True
-            if simple.name in ('has', 'is', 'not') and any(_is_scoped(s) for s in simple.selectors):
+            # ":has" has its own scope
+            if simple.name in ('is', 'not') and any(_is_scoped(s) for s in simple.selectors):
                 return True
     return False
 
@@ -368,24 +478,72 @@ def _match_namespace(namespace: str, current: ElementNode) -> bool:
     return namespace == ''
 
 
-def _match_one(selector: _Complex, current: ElementNode, scope: ParentNode) -> bool:
-    parts = list(reversed(selector))
-    if not parts or not isinstance(first := parts[0], _Compound) or not _match_compound(first, current, scope):
+def _match_one(selector: _Complex, current: ParentNode, scope: ParentNode, index: int | None = None) -> bool:
+    """Match the rightmost compound, then propagate backward through combinators."""
+    if index is None:
+        index = len(selector) - 1
+    if index < 0 or not isinstance(compound := selector[index], _Compound):
         return False
-    candidates: list[ParentNode] = [current]
-    for index in range(1, len(parts) - 1, 2):
-        combinator, compound = parts[index], parts[index + 1]
-        if not isinstance(combinator, _Combinator) or not isinstance(compound, _Compound):
-            return False
-        candidates = _unique(
-            candidate
-            for node in candidates
-            for candidate in _step_back(combinator.value, node, scope)
-            if _match_compound(compound, candidate, scope)
-        )
-        if not candidates:
-            return False
-    return True
+    if not _match_compound(compound, current, scope):
+        return False
+    if index == 0:
+        return True
+    if not isinstance(current, ElementNode) or not isinstance(combinator := selector[index - 1], _Combinator):
+        return False
+    index -= 2
+
+    # " " (ancestors)
+    if combinator.value == ' ':
+        return _match_ancestor(selector, current, scope, index)
+
+    # ">" (parent only)
+    if (parent := current.parent) is None:
+        return False
+    if combinator.value == '>':
+        return _match_parent(selector, parent, scope, index)
+
+    # "+" (immediately preceding)
+    cache = _CACHE.get()
+    siblings, position = cache.position(current)
+    if combinator.value == '+':
+        return position > 0 and _match_one(selector, siblings[position - 1], scope, index)
+
+    # "~" (preceding siblings, only the first match matters)
+    first = cache.preceding.setdefault((id(selector), index, id(scope), id(parent)), _Nearest(0))
+    while first.match is None and first.next < position:
+        candidate = first.next
+        first.next += 1
+        if _match_one(selector, siblings[candidate], scope, index):
+            first.match = candidate
+    return first.match is not None and first.match < position
+
+
+def _match_ancestor(selector: _Complex, current: ParentNode, scope: ParentNode, index: int) -> bool:
+    # The result is the same for all nodes on the way up to the closest match
+    results = _CACHE.get().ancestors
+    visited: list[ParentNode] = []
+    node = current
+    while (result := results.get((id(selector), index, id(scope), id(node)))) is None:
+        visited.append(node)
+        if (parent := node.parent) is None:
+            result = False
+            break
+        if _match_parent(selector, parent, scope, index):
+            result = True
+            break
+        node = parent
+    for node in visited:
+        results[(id(selector), index, id(scope), id(node))] = result
+    return result
+
+
+def _match_parent(selector: _Complex, current: ParentNode, scope: ParentNode, index: int) -> bool:
+    # Only once for all children
+    results = _CACHE.get().parents
+    key = (id(selector), index, id(scope), id(current))
+    if (result := results.get(key)) is None:
+        result = results[key] = _match_one(selector, current, scope, index)
+    return result
 
 
 def _match_pseudo_class(simple: _PseudoClass, current: ElementNode, scope: ParentNode) -> bool:
@@ -397,7 +555,7 @@ def _match_pseudo_class(simple: _PseudoClass, current: ElementNode, scope: Paren
         case 'is':
             return _match_list(simple.selectors, current, scope)
         case 'has':
-            return bool(_select(True, current, simple.selectors))
+            return _has(simple.selectors, current, scope)
         case 'root':
             return current.parent is not None and current.parent is current.root()
         case 'empty':
@@ -412,10 +570,10 @@ def _match_pseudo_class(simple: _PseudoClass, current: ElementNode, scope: Paren
         case 'any-link' | 'link' | 'visited':
             return current.tag in ('a', 'area', 'link') and 'href' in current.attrs
         case 'only-child' | 'only-of-type':
-            siblings, _ = _positions().position(current, simple.name == 'only-of-type')
+            siblings, _ = _CACHE.get().position(current, simple.name == 'only-of-type')
             return len(siblings) == 1
         case _:
-            siblings, index = _positions().position(current, simple.name.endswith('of-type'))
+            siblings, index = _CACHE.get().position(current, simple.name.endswith('of-type'))
             if 'last' in simple.name:
                 index = len(siblings) - index - 1
             a, b = simple.equation
@@ -425,20 +583,20 @@ def _match_pseudo_class(simple: _PseudoClass, current: ElementNode, scope: Paren
             return a != 0 and (delta < 0) == (a < 0) and delta % a == 0
 
 
-def _select(one: bool, scope: ParentNode, group: _SelectorList) -> list[ElementNode]:
-    if _SIBLINGS.get() is None:
-        token = _SIBLINGS.set(_Siblings())
-        try:
-            return _select(one, scope, group)
-        finally:
-            _SIBLINGS.reset(token)
+def _scope(node: ParentNode) -> ParentNode:
+    root = node.root()
+    return root if isinstance(root, ParentNode) else node
 
-    # Scoped selectors require the whole tree to be searched
+
+def _select(one: bool, scope: ParentNode, group: _SelectorList) -> list[ElementNode]:
+    # Scoped selectors require the whole tree to be searched, unless they are relative to the scope
     tree = scope
     if any(_is_scoped(selector) for selector in group):
         group = [s if _is_scoped(s) else [_Compound([_PseudoClass('scope')]), _Combinator(' '), *s] for s in group]
-        root = scope.root()
-        tree = root if isinstance(root, ParentNode) else scope
+        if not all(_is_relative(selector) for selector in group):
+            tree = _scope(scope)
+        elif any(isinstance(part := selector[1], _Combinator) and part.value in '+~' for selector in group):
+            tree = scope.parent or scope
 
     # Pool includes tree so ":scope" can match it, but results exclude it
     tags = _all_tags(tree)
@@ -453,41 +611,20 @@ def _select(one: bool, scope: ParentNode, group: _SelectorList) -> list[ElementN
     return results
 
 
-def _step_back(combinator: str, node: ParentNode, scope: ParentNode) -> list[ParentNode]:
-    # " " (ancestors) and ">" (parent only)
-    if combinator in (' ', '>'):
-        ancestors: list[ParentNode] = []
-        current = node
-        while current is not scope and isinstance(current, ElementNode) and current.parent is not None:
-            current = current.parent
-            ancestors.append(current)
-            if combinator == '>' or current is scope:
-                break
-        return ancestors
-
-    # "~" (preceding siblings) and "+" (immediately preceding)
-    if not isinstance(node, ElementNode) or node.parent is None:
-        return []
-    siblings, index = _positions().position(node)
-    if combinator == '+':
-        return [siblings[index - 1]] if index > 0 else []
-    return list(siblings[:index])
-
-
-def _step_forward(combinator: str, node: ParentNode) -> list[ElementNode]:
-    # " " (descendants)
+def _step_forward(combinator: str, node: ParentNode, seen: set[int]) -> list[ElementNode]:
+    # " " (descendants, only once for nested nodes)
     if combinator == ' ':
-        return _all_tags(node)
+        return _all_tags(node, seen)
 
     # ">" (children only)
     if combinator == '>':
         return [child for child in node.children if isinstance(child, ElementNode)]
 
-    # "+" (immediately following), "~" is handled by "_following_runs()"
+    # "~" (following siblings) and "+" (immediately following)
     if not isinstance(node, ElementNode) or node.parent is None:
         return []
-    siblings, index = _positions().position(node)
-    return siblings[index + 1 : index + 2]
+    siblings, index = _CACHE.get().position(node)
+    return siblings[index + 1 : index + 2] if combinator == '+' else siblings[index + 1 :]
 
 
 def _unescape(value: str) -> str:
@@ -495,13 +632,3 @@ def _unescape(value: str) -> str:
     value = value.replace('\\\n', '')
     value = re.sub(r'\\([0-9a-fA-F]{1,6})\s?', lambda match: chr(int(match.group(1), 16)), value)
     return value.replace('\\', '')
-
-
-def _unique(nodes: Iterable[ParentNode]) -> list[ParentNode]:
-    seen: set[int] = set()
-    result: list[ParentNode] = []
-    for node in nodes:
-        if id(node) not in seen:
-            seen.add(id(node))
-            result.append(node)
-    return result

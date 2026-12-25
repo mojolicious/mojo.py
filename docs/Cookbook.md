@@ -232,10 +232,12 @@ def test_api():
         t.get_ok('/api/docs').status_is(200)
 ```
 
-Mounted applications that are not Mojolicious applications are completely separate, they do not share sessions,
-secrets, helpers, or route names with your application. Mounted Mojolicious applications use the `secrets` and
-`max_request_size` of your application, so they can read its session cookies, but helpers and route names stay
-separate.
+Mounted applications that are not Mojolicious applications are completely separate, they do not share sessions, secrets,
+helpers, or route names with your application. Mounted Mojolicious applications use the `mode`, log level, `secrets` and
+`max_request_size` of your application, but helpers and route names stay separate. Since they have the same secrets,
+sessions are shared between all applications with the same `app.session.cookie_name`, applications with their own users
+should use a different name. Mode specific config files are loaded before an application gets mounted, so set
+`MOJO_MODE` if you use them.
 
 ### Mounting WSGI Applications
 
@@ -659,8 +661,9 @@ async def index(ctx):
         await ctx.render(text='Could not connect to backend web service!', status=502)
 ```
 
-Request headers and bodies can be forwarded too, the request body is streamed to the backend, so it never has to fit
-into memory. Just make sure to remove hop-by-hop headers with `dehop()`.
+Nothing from the original request is forwarded automatically, not even cookies. But headers and bodies can be forwarded
+too, the request body is streamed to the backend, so it never has to fit into memory. Just make sure to remove
+hop-by-hop headers with `dehop()`, and all headers the backend should not see, like `Cookie`.
 
 ```python
 @app.post('/api/*path')

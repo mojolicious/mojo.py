@@ -207,6 +207,40 @@ def test_optional_extension_with_constraint():
     assert pattern.match('/test.json', is_endpoint=True) is None
 
 
+def test_successive_placeholders():
+    pattern = Pattern('/<a>-<b>-<c>', constraints={'ext': ['html']})
+    assert pattern.match('/1-2-3-4.html', is_endpoint=True) == {'a': '1-2', 'b': '3', 'c': '4', 'ext': 'html'}
+    assert pattern.match('/-----.html', is_endpoint=True) == {'a': '-', 'b': '-', 'c': '-', 'ext': 'html'}
+    assert pattern.match('/1-2.html', is_endpoint=True) is None
+    assert pattern.match('/1-2-3/4.html', is_endpoint=True) is None
+    assert pattern.describe(is_endpoint=True) == r'/([^/.]+)\-([^/.]+)\-([^/.]+)/?\.(html)$'
+
+    pattern = Pattern('/foo-<a>-<b>-bar/<c><d>.baz')
+    result = {'a': '1-bar', 'b': '2', 'c': '34', 'd': '5'}
+    assert pattern.match('/foo-1-bar-2-bar/345.baz', is_endpoint=False) == result
+    assert pattern.match('/foo-1-2/34.baz', is_endpoint=False) is None
+
+    pattern = Pattern('/<a>-<b>-<c>-edit')
+    assert pattern.match('/1-2-3-4-edit', is_endpoint=False) == {'a': '1-2', 'b': '3', 'c': '4'}
+    assert pattern.match('/1-edit-2-3-edit', is_endpoint=False) == {'a': '1-edit', 'b': '2', 'c': '3'}
+    assert pattern.match('/-------edit', is_endpoint=False) == {'a': '--', 'b': '-', 'c': '-'}
+    assert pattern.match('/1-2-edit', is_endpoint=False) is None
+    assert pattern.match('/1-edit-2-3', is_endpoint=False) is None
+    # Used to take several seconds
+    assert pattern.match('/1-edit' + '-' * 2000, is_endpoint=False) is None
+
+    # Other placeholder types
+    result = {'a': '1-2', 'b': '3', 'c': '4'}
+    assert Pattern('/<a>-<b><#c>').match('/1-2-34', is_endpoint=False) == result
+    assert Pattern('/<a>-<b><c>', constraints={'c': r'\d+'}).match('/1-2-34', is_endpoint=False) == result
+
+    # Optional placeholder
+    pattern = Pattern('/<a>-<b>-edit', defaults={'b': 'test'})
+    assert pattern.match('/1-2-edit', is_endpoint=False) == {'a': '1', 'b': '2'}
+    assert pattern.match('/1--edit', is_endpoint=False) == {'a': '1', 'b': 'test'}
+    assert pattern.match('/1-edit', is_endpoint=False) is None
+
+
 def test_unicode():
     pattern = Pattern('/<one>♥<two>')
     result = pattern.match('/i♥mojolicious', is_endpoint=False)

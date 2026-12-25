@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from mojolicious import App
 from mojolicious.cache import Cache
-from mojolicious.logger import MojoFormatter, default_level
+from mojolicious.logger import LogHistory, MojoFormatter, default_level
 from mojolicious.util import header_params, json_pointer, status_message
 
 HOME = Path(__file__).parent / 'support' / 'full_app'
@@ -40,11 +41,24 @@ class TestUtil:
         output = MojoFormatter(color=True).format(record)
         assert output.startswith('\x1b[31m[')
         assert 'ValueError: Logged' in output
+        record = logging.LogRecord('test', logging.INFO, __file__, 1, 'a\x1b[31mb\r\x9b\n\tc', None, None)
+        assert MojoFormatter().format(record).endswith('[info] a\\x1b[31mb\\x0d\\x9b\n\tc')
         monkeypatch.setenv('MOJO_LOG_LEVEL', 'warn')
         assert default_level('development') == logging.WARNING
         monkeypatch.setenv('MOJO_LOG_LEVEL', 'WARN')
         with pytest.raises(ValueError, match='Unsupported log level "WARN"'):
             default_level('development')
+
+    def test_log_history(self):
+        app = App(mode='development')
+        assert App(mode='development').log.handlers == app.log.handlers
+        history = next(handler for handler in app.log.handlers if isinstance(handler, LogHistory))
+        for number in range(12):
+            app.log.warning('Message %d', number)
+        assert len(history.entries) == 10
+        level, message = history.entries[-1]
+        assert level == 'warn'
+        assert message.endswith('[warn] Message 11')
 
     def test_util(self):
         assert status_message(299) == 'Unknown'

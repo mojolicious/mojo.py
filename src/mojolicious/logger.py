@@ -2,7 +2,9 @@
 
 import logging
 import os
+import re
 import sys
+from collections import deque
 from datetime import datetime
 from typing import Any, override
 
@@ -13,6 +15,8 @@ LEVELS = {'trace': TRACE, 'debug': logging.DEBUG, 'info': logging.INFO, 'warn': 
           'error': logging.ERROR, 'fatal': logging.CRITICAL}  # fmt: skip
 
 _COLORS = {logging.WARNING: '\x1b[33m', logging.ERROR: '\x1b[31m', logging.CRITICAL: '\x1b[31m'}
+
+_CONTROL_RE = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 
 
 class MojoFormatter(logging.Formatter):
@@ -25,14 +29,28 @@ class MojoFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         time = datetime.fromtimestamp(record.created).isoformat(sep=' ', timespec='milliseconds')
-        level = record.levelname.lower().replace('critical', 'fatal').replace('warning', 'warn')
         request_id = getattr(record, 'request_id', None)
-        prefix = f'[{time}] [{record.process}] [{level}]' + (f' [{request_id}]' if request_id else '')
+        prefix = f'[{time}] [{record.process}] [{_level_name(record)}]' + (f' [{request_id}]' if request_id else '')
         message = f'{prefix} {record.getMessage()}'
         if record.exc_info:
             message += '\n' + self.formatException(record.exc_info)
+        # Messages can contain user input, line breaks and tabs are allowed for stack traces
+        message = _CONTROL_RE.sub(lambda match: f'\\x{ord(match.group()):02x}', message)
         color = _COLORS.get(record.levelno) if self.color else None
         return f'{color}{message}\x1b[0m' if color else message
+
+
+class LogHistory(logging.Handler):
+    """Keep the last few formatted messages for the debug page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entries: deque[tuple[str, str]] = deque(maxlen=10)
+        self.setFormatter(MojoFormatter())
+
+    @override
+    def emit(self, record: logging.LogRecord) -> None:
+        self.entries.append((_level_name(record), self.format(record)))
 
 
 class RequestLogger(logging.LoggerAdapter[logging.Logger]):
@@ -44,6 +62,10 @@ class RequestLogger(logging.LoggerAdapter[logging.Logger]):
     def trace(self, msg: str, *args: Any) -> None:
         """Log a message with `trace` level."""
         self.log(TRACE, msg, *args)
+
+
+def _level_name(record: logging.LogRecord) -> str:
+    return record.levelname.lower().replace('critical', 'fatal').replace('warning', 'warn')
 
 
 def default_level(mode: str) -> int:

@@ -1,138 +1,251 @@
+{% set theme = 'dark' if ctx.req.cookies.get('mojo_theme') == 'dark' else 'light' %}
+{% set docs = 'https://mojolicious.github.io/mojo.py' %}
+{% set repository = 'https://github.com/mojolicious/mojo.py' %}
+{% macro tap(target, count=none) %}
+  <button type="button" class="tap collapsed" data-bs-toggle="collapse" data-bs-target="{{ target }}"
+    aria-expanded="false">
+    <span class="tap-more visually-hidden">Show {{ '%d more' % count if count else 'more' }}</span>
+    <span class="tap-less visually-hidden">Show less</span>
+    <svg class="tap-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </button>
+{% endmacro %}
+{% macro key_value(key, value) %}
+  <tr>
+    <td class="key">{{ key }}</td>
+    <td class="value">
+      {% if value is string or value is number %}
+        <pre>{{ value }}</pre>
+      {% else %}
+        <pre><code class="{{ 'language-python' if value else 'nohighlight empty' }}">{{ ctx.inspect(value) }}</code></pre>
+      {% endif %}
+    </td>
+  </tr>
+{% endmacro %}
+{% macro frame_table(frames, offset) %}
+  <table>
+    {% for frame in frames %}
+      <tr>
+        <td class="line-number">{{ offset + loop.index }}</td>
+        <td class="frame-name">{{ frame.name }}</td>
+        <td class="frame-file">{{ frame.filename }}<span>:{{ frame.lineno }}</span></td>
+      </tr>
+    {% endfor %}
+  </table>
+{% endmacro %}
+{% macro route_rows(routes) %}
+  {% for route in routes %}
+    <tr data-depth="{{ route.depth }}" data-route="{{ route.path }} {{ route.methods }} {{ route.name or '' }}"
+      style="--depth: {{ route.depth }}">
+      <td class="route-pattern">
+        <details>
+          <summary>
+            <pre>{% for part in route.parts %}{% if loop.index0 % 2 %}<span class="route-placeholder">{{ part }}</span>{% else %}{{ part }}{% endif %}{% endfor %}</pre>
+          </summary>
+          <pre class="route-regex">{{ route.regex }}</pre>
+        </details>
+      </td>
+      <td class="value"><pre{% if not route.methods %} class="empty"{% endif %}>{{ route.methods or '*' }}</pre></td>
+      <td class="value">
+        {% if route.name %}
+          <span class="badge {{ 'name-custom' if route.custom_name else 'name-generated' }}">{{ route.name }}</span>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+{% endmacro %}
 <!DOCTYPE html>
 <!-- Request ID: {{ ctx.req.request_id }} -->
-<html>
+<html data-bs-theme="{{ theme }}">
   <head>
-    <title>Debug</title>
+    <title>{{ 'Server Error' if debug.exception else 'Page Not Found' }} ({{ ctx.app.mode }} mode)</title>
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="-1">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     {{ tags.favicon() }}
-    {{ tags.script('mojo/bootstrap/bootstrap.bundle.min.js') }}
-    {{ tags.script('mojo/highlight.js/highlight.pack.js') }}
-    {{ tags.style('mojo/bootstrap/bootstrap.min.css') }}
-    {{ tags.style('mojo/highlight.js/highlight-mojo-dark.css') }}
-    {{ tags.style('mojo/mojo.css') }}
-    <script>
-      hljs.initHighlightingOnLoad();
-      window.onload = function() {
-        const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-        tooltipTriggerList.map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl));
-      };
-    </script>
+    {{ tags.script('mojo/mojo.js?v=' ~ debug.version, type='module') }}
+    {{ tags.style('mojo/mojo.css?v=' ~ debug.version) }}
   </head>
   <body class="d-flex flex-column h-100">
     <header>
       <nav class="navbar navbar-expand-lg navbar-dark mojobar">
-        <div class="container-fluid">
-          <span id="mojobar-brand" class="navbar-brand">
-            <img src="{{ url_for_file('mojo/logo.png') }}" alt="Mojolicious" height="38">
-          </span>
+        <div class="container">
+          <a href="{{ docs }}/" id="mojobar-brand" class="navbar-brand">
+            <img src="{{ url_for_file('mojo/cloud.png') }}"
+              srcset="{{ url_for_file('mojo/cloud-2x.png') }} 2x" alt="mojo.py">
+          </a>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav"
+            aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+            <span class="navbar-toggler-icon"></span>
+          </button>
+          <div id="navbarNav" class="collapse navbar-collapse">
+            <ul class="navbar-nav me-auto">
+              <li class="nav-item dropdown">
+                <a class="nav-link dropdown-toggle" href="#" id="docDropdown" role="button" data-bs-toggle="dropdown"
+                  aria-expanded="false">
+                  Documentation
+                </a>
+                <div class="dropdown-menu" aria-labelledby="docDropdown">
+                  <a class="dropdown-item" href="{{ docs }}/">Overview</a>
+                  <div class="dropdown-divider"></div>
+                  {% for guide in ['Introduction', 'Growing', 'Routing', 'Rendering', 'User-Agent', 'Testing', 'Cookbook', 'Contributing', 'FAQ'] %}
+                    <a class="dropdown-item" href="{{ docs }}/{{ guide }}.html">{{ guide }}</a>
+                  {% endfor %}
+                  <div class="dropdown-divider"></div>
+                  <a class="dropdown-item" href="{{ docs }}/Cheatsheet.html">Cheatsheet</a>
+                  <a class="dropdown-item" href="{{ docs }}/api.html">API</a>
+                </div>
+              </li>
+              <li class="nav-item dropdown">
+                <a class="nav-link dropdown-toggle" href="#" id="communityDropdown" role="button"
+                  data-bs-toggle="dropdown" aria-expanded="false">
+                  Community
+                </a>
+                <div class="dropdown-menu" aria-labelledby="communityDropdown">
+                  <a class="dropdown-item" href="https://web.libera.chat/#mojo">IRC</a>
+                  <a class="dropdown-item" href="https://forum.mojolicious.org">Forum</a>
+                  <a class="dropdown-item" href="https://fosstodon.org/@mojolicious">Mastodon</a>
+                  <a class="dropdown-item" href="https://www.linkedin.com/groups/8963713/">LinkedIn</a>
+                </div>
+              </li>
+              <li class="nav-item">
+                <a class="nav-link" href="{{ repository }}">Contribute on GitHub</a>
+              </li>
+            </ul>
+            <button type="button" class="theme-toggle my-2 my-lg-0" role="switch" aria-label="Dark mode"
+              aria-checked="{{ 'true' if theme == 'dark' else 'false' }}">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="8" cy="8" r="3"/>
+                <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M13 3l-1.4 1.4M4.4 11.6L3 13"/>
+              </svg>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 10A6 6 0 0 1 6 2.5a6 6 0 1 0 7.5 7.5z"/></svg>
+            </button>
+          </div>
         </div>
       </nav>
     </header>
-    <div class="container flex-grow-1">
-      <div class="row flex-wrap">
-        <main class="col-sm-12 col-md-8 col-lg-10 py-md-3 pl-md-5">
-          <div class="row mojo-divider">
-            {% if exception is not none %}
-              <div class="alert alert-danger mojo-wide" role="alert">
-                <h2>Server Error</h2>
-                This application is in <b>development</b> mode and will show internal information to help you with
-                debugging.
-              </div>
-              <div id="showcase" class="mojo-box mojo-code mojo-no-bottom-border mojo-no-top-border mojo-border-radius-top">
-                <pre id="error" class="mojo-error">{{ exception_info.message }}</pre>
-                {% if exception_info.context %}
-                  <div>
-                    <table class="mojo-wide">
-                      {% for number, code in exception_info.context %}
-                        {% set extra = ' mojo-important' if number == exception_info.line else '' %}
-                        <tr>
-                          <td class="text-right{{ extra }}">{{ number }}</td>
-                          <td class="mojo-context mojo-wide{{ extra }}"><pre><code>{{ code }}</code></pre></td>
-                        </tr>
-                      {% endfor %}
-                    </table>
+    <main class="container flex-grow-1 pt-3">
+      {% if debug.exception %}
+        {% set info = debug.exception %}
+        <div class="mojo-title mojo-title-error" role="alert">
+          <h2>Server Error</h2>
+          This application is in <b>development</b> mode and will show internal information to help you with
+          debugging.
+        </div>
+        <div id="showcase" class="mojo-panel">
+          <pre id="error" class="error">{{ info.message }}</pre>
+          {% if info.context %}
+            <div id="context" class="mojo-source">
+              <table>
+                {% for number, code in info.context %}
+                  <tr{% if number == info.line %} class="important"{% endif %}>
+                    <td class="line-number">{{ number }}</td>
+                    <td class="context-value">
+                      <pre><code class="language-{{ 'django' if info.is_template else 'python' }}">{{ code }}</code></pre>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </table>
+            </div>
+          {% endif %}
+          {% if info.frames %}
+            <div id="trace">
+              <div class="trace-title">Stack trace</div>
+              <div class="mojo-frames">
+                {{ frame_table(info.frames[:5], 0) }}
+                {% if info.frames | length > 5 %}
+                  <div id="frames" class="collapse">
+                    {{ frame_table(info.frames[5:], 5) }}
                   </div>
                 {% endif %}
               </div>
-              <div id="trace" class="mojo-box mojo-no-padding more mojo-no-top-border mojo-border-radius-bottom">
-                <div id="frames" class="more">
-                  <table class="mojo-striped-grey mojo-wide">
-                    {% for frame in exception_info.frames %}
-                      <tr><td class="mojo-value"><pre>{{ frame }}</pre></td></tr>
-                    {% endfor %}
-                  </table>
-                </div>
-              </div>
-            {% else %}
-              <div class="alert alert-warning mojo-wide" role="alert">
-                <h2>Page Not Found</h2>
-                This application is in <b>development</b> mode and will show internal information to help you with
-                debugging.
-              </div>
-              <div id="routes" class="mojo-box mojo-no-padding mojo-border-radius-both">
-                <div class="mojo-padded-content">
-                  <p>
-                    None of these routes could generate a response for your <code>{{ ctx.req.method }}</code> request
-                    for <code>{{ ctx.req.path }}</code>, maybe you need to add a new one?
-                  </p>
-                </div>
-                <table class="mojo-striped-light mojo-wide">
-                  <thead>
-                    <tr>
-                      <th>Pattern</th>
-                      <th>Methods</th>
-                      <th>Name</th>
-                    </tr>
-                  </thead>
-                  {% for row in routes %}
-                    <tr data-bs-toggle="tooltip" data-bs-placement="left" data-bs-html="true"
-                      title="<b>Regex:</b> <code>{{ row.regex }}</code>">
-                      <td class="mojo-value"><pre>{{ row.pattern }}</pre></td>
-                      <td class="mojo-value"><pre>{{ row.methods }}</pre></td>
-                      <td class="mojo-value">
-                        {% if row.custom_name %}
-                          <span class="badge bg-success">{{ row.name }}</span>
-                        {% elif row.name %}
-                          <span class="badge bg-secondary">{{ row.name }}</span>
-                        {% endif %}
-                      </td>
-                    </tr>
-                  {% endfor %}
+              {% if info.frames | length > 5 %}
+                {{ tap('#frames', info.frames | length - 5) }}
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      {% else %}
+        <div class="mojo-title" role="alert">
+          <h2>Page Not Found</h2>
+          This application is in <b>development</b> mode and will show internal information to help you with
+          debugging.
+        </div>
+        <div id="routes" class="mojo-panel" role="region" aria-label="Routes">
+          <pre class="failed-request">No route could generate a response for {{ ctx.req.method }} {{ ctx.req.path }}</pre>
+          <input type="search" class="route-filter" placeholder="Filter by path, method or name"
+            aria-label="Filter routes" autocomplete="off">
+          <div class="route-list">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pattern</th>
+                  <th>Methods</th>
+                  <th>Name</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{ route_rows(debug.routes[:15]) }}
+              </tbody>
+            </table>
+            {% if debug.routes | length > 15 %}
+              <div id="more-routes" class="collapse">
+                <table>
+                  <tbody>
+                    {{ route_rows(debug.routes[15:]) }}
+                  </tbody>
                 </table>
               </div>
             {% endif %}
           </div>
-          <div class="row mojo-divider">
-            <div id="request" class="mojo-box mojo-no-padding mojo-border-radius-both">
-              {% macro key_value(key, value) %}
-                <tr>
-                  <td class="mojo-key text-right">{{ key }}:</td>
-                  <td class="mojo-value"><pre>{{ value }}</pre></td>
-                </tr>
-              {% endmacro %}
-              <table class="mojo-striped mojo-fixed-table mojo-wide">
-                {{ key_value('Request ID', ctx.req.request_id) }}
-                {{ key_value('Method', ctx.req.method) }}
-                {{ key_value('Path', ctx.req.path) }}
-                {{ key_value('Base URL', ctx.req.base_url) }}
-                {{ key_value('Parameters', ctx.inspect(ctx.req.query.to_dict())) }}
-                {{ key_value('Stash', ctx.inspect(stash)) }}
-                {% for name, value in ctx.req.headers %}
-                  {{ key_value(name, value) }}
-                {% endfor %}
-              </table>
-            </div>
-          </div>
-        </main>
-      </div>
-    </div>
-    <footer>
-      <div class="container-fluid p-3 mojo-footer">
-        <div class="row">
-          <div class="col-sm align-self-center text-center mojo-free">
-            <b>Free</b> and <b>Open Source</b>.
-          </div>
+          {% if debug.routes | length > 15 %}
+            {{ tap('#more-routes', debug.routes | length - 15) }}
+          {% endif %}
         </div>
+      {% endif %}
+      <div id="request" class="mojo-card">
+        <div class="mojo-bar">Request</div>
+        <table class="request-table">
+          {% for key, value in debug.request.items() %}
+            {{ key_value(key, value) }}
+          {% endfor %}
+        </table>
       </div>
+      <div id="headers" class="mojo-card">
+        <div class="mojo-bar">Headers</div>
+        <table class="request-table">
+          {% for name, value in ctx.req.headers.to_dict() | dictsort %}
+            {{ key_value(name, value) }}
+          {% endfor %}
+        </table>
+      </div>
+      <div id="more" class="mojo-card">
+        <div class="mojo-bar">Application</div>
+        <table class="request-table">
+          {% for key, value in debug.application.items() %}
+            {{ key_value(key, value) }}
+          {% endfor %}
+        </table>
+        <div id="infos" class="collapse">
+          <table class="request-table">
+            {% for key, value in debug.more.items() %}
+              {{ key_value(key, value) }}
+            {% endfor %}
+          </table>
+        </div>
+        {{ tap('#infos') }}
+      </div>
+      <div class="mojo-panel mojo-terminal">
+        <div class="mojo-bar">Log</div>
+        {% if debug.log %}
+          <pre>{% for level, message in debug.log %}<span class="mojo-log-{{ level }}">{{ message ~ '\n' }}</span>{% endfor %}</pre>
+        {% else %}
+          <p>The application log appears to be empty, perhaps the log level is too high?</p>
+        {% endif %}
+      </div>
+    </main>
+    <footer class="mojo-footer pb-4 pt-2 px-3 text-center">
+      &copy; Sebastian Riedel and the
+      <a href="{{ repository }}/graphs/contributors">Mojolicious contributors</a>.
     </footer>
   </body>
 </html>

@@ -3,13 +3,45 @@
 
 ## v0.0.5 (unreleased)
 
+### Features
+
+  * Redesigned the exception and not found pages for development mode, with a dark mode, a filter for routes, a more
+    readable stack trace, and information about the session, the application, and the most recent log messages.
+
 ### Incompatible Changes
 
+  * Encrypted sessions are now bound to the name of their cookie, like signed sessions. Existing encrypted sessions
+    become invalid.
+  * Quotes no longer protect semicolons in cookies, and commas no longer separate them, as described in RFC 6265.
+  * Line breaks in headers, and semicolons in the name, domain and path of cookies now raise a `ValueError`.
+  * Mounted Mojolicious applications now use the `mode` and log level of the application they are mounted into.
+  * Routes added, renamed, or removed after the first lookup are no longer found by `ctx.url_for()`, routes are
+    considered final once the application has started handling requests.
+  * Server-Sent Events without data are now skipped by `parse_event()` and `res.sse()`, as described in the
+    specification.
   * Errors from dependencies no longer leak into the API, invalid YAML in `yaml_config` and invalid JSON schemas now
     raise a `ValueError`, and views outside of the view directories a `LookupError`.
 
 ### Bug Fixes
 
+  * Fixed a security issue where a single request with a large `Cookie` header could block the server for many seconds.
+  * Fixed a security issue where routes with three or more placeholders in the same path segment, like `/<a>-<b>-<c>`,
+    could block the server for a very long time.
+  * Fixed a security issue where `ctx.url_for()` could generate URLs for a different host from request paths like
+    `//example.com/foo`.
+  * Fixed a security issue where Mojolicious applications mounted into an application in production mode could still
+    show the exception page for development mode.
+  * Fixed control characters in log messages not being escaped.
+  * Fixed `Proxy-Authorization` headers being forwarded when following redirects.
+  * Fixed invalid URLs and redirects to invalid URLs not raising a `UserAgentError`.
+  * Fixed `ctx.proxy_request()` and friends leaking the upstream connection after exceptions in `send:before` hooks.
+  * Fixed cookies in more than one `Cookie` header, which are common with HTTP/2.
+  * Fixed `:has()` matching the element itself and elements outside of the scope, and `:is()` and `:not()` not matching
+    ancestors outside of the searched element.
+  * Fixed DOCTYPE, CDATA and processing instructions not ending at the first `>` in HTML, and nested `ruby` elements
+    with optional end tags.
+  * Fixed performance issues when parsing Server-Sent Events, `If-None-Match` headers, and HTML with many incomplete
+    tags or DOCTYPE declarations, as well as with many CSS selectors and `DOM` methods.
   * Fixed YAML request bodies of `UserAgent` sorting keys and escaping Unicode characters, they now match
     `ctx.render(yaml=...)`.
   * Fixed invalid dates in YAML request bodies resulting in a `500` response instead of a `400`.

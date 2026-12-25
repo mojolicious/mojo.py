@@ -64,6 +64,7 @@ class TestStatic:
         modified = t.res.get('Last-Modified')
         t.get_ok('/static/hello.txt', headers={'If-None-Match': f'W/{etag}'}).status_is(304)
         t.get_ok('/static/hello.txt', headers={'If-None-Match': f'"foo", {etag}'}).status_is(304)
+        t.get_ok('/static/hello.txt', headers={'If-None-Match': f'"foo"\t ,{etag} , "bar"'}).status_is(304)
         t.get_ok('/static/hello.txt', headers={'If-None-Match': '*'}).status_is(304)
         t.get_ok('/static/hello.txt', headers={'If-None-Match': '"foo"'}).status_is(200)
         t.get_ok('/static/hello.txt', headers={'If-Modified-Since': modified}).status_is(304)

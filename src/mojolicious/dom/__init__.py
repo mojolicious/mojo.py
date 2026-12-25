@@ -163,13 +163,11 @@ class DOM:
 
     def next(self) -> 'DOM | None':
         """Next sibling element."""
-        following = self._node.siblings()[1]
-        return self._wrap(following[0], self.xml) if following else None
+        return self._sibling(1, elements=True)
 
     def next_node(self) -> 'DOM | None':
         """Next sibling node, including text and comments."""
-        following = self.following_nodes()
-        return following[0] if following else None
+        return self._sibling(1, elements=False)
 
     def parent(self) -> 'DOM | None':
         """Parent of this element."""
@@ -189,13 +187,11 @@ class DOM:
 
     def previous(self) -> 'DOM | None':
         """Previous sibling element."""
-        preceding = self._node.siblings()[0]
-        return self._wrap(preceding[-1], self.xml) if preceding else None
+        return self._sibling(-1, elements=True)
 
     def previous_node(self) -> 'DOM | None':
         """Previous sibling node, including text and comments."""
-        preceding = self.preceding_nodes()
-        return preceding[-1] if preceding else None
+        return self._sibling(-1, elements=False)
 
     def root(self) -> 'DOM':
         """Root node of the tree."""
@@ -278,10 +274,8 @@ class DOM:
         if tag != 'select':
             return value
 
-        values: list[str] = []
-        for option in self.find('option:checked:not([disabled])'):
-            if not option.ancestors('optgroup[disabled]') and isinstance(value := option.val(), str):
-                values.append(value)
+        options = self.find('option:checked:not([disabled], optgroup[disabled] option)')
+        values = [value for option in options if isinstance(value := option.val(), str)]
         if 'multiple' in attrs:
             return values or None
         return values[-1] if values else None
@@ -391,8 +385,9 @@ class DOM:
             parent.insert_child(index + offset, _unraw(child, parent))
 
     def _filter(self, selector: str | None, elements: list[ElementNode]) -> list['DOM']:
-        doms = [self._wrap(element, self.xml) for element in elements]
-        return doms if selector is None else [dom for dom in doms if dom.matches(selector)]
+        if selector is not None:
+            elements = Selector(selector).filter(elements)
+        return [self._wrap(element, self.xml) for element in elements]
 
     def _parse(self, content: Content) -> ParentNode:
         if isinstance(content, DOM):
@@ -403,6 +398,17 @@ class DOM:
             root.append_child(clone)
             return root
         return parse(content, self.xml)
+
+    def _sibling(self, step: int, *, elements: bool) -> 'DOM | None':
+        if (parent := self._node.parent) is None:
+            return None
+        nodes = parent.children
+        index = nodes.index(self._node) + step
+        while 0 <= index < len(nodes):
+            if not elements or isinstance(nodes[index], ElementNode):
+                return self._wrap(nodes[index], self.xml)
+            index += step
+        return None
 
 
 def _attr_name(name: str) -> str:

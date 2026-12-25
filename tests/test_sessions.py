@@ -105,7 +105,13 @@ class TestSessions:
         # URL-safe base64 can contain "--", which used to break about 5% of all encrypted cookies
         for i in range(2000):
             value = f'{{"user":"sri","n":{i}}}'
-            assert _decrypt(['s3cret'], _encrypt('s3cret', value)) == value
+            assert _decrypt(['s3cret'], 'session', _encrypt('s3cret', 'session', value)) == value
+
+    def test_encrypted_values_belong_to_one_cookie(self):
+        encrypted = _encrypt('s3cret', 'session', 'works')
+        assert _decrypt(['s3cret'], 'session', encrypted) == 'works'
+        assert _decrypt(['s3cret'], 'other', encrypted) is None
+        assert _decrypt(['s3cret'], '', encrypted) is None
 
     def test_flash(self):
         app = App()

@@ -298,7 +298,9 @@ async def reverse(ctx):
 
 ### Named Routes
 
-Naming your routes allows reverse URL generation with `ctx.url_for()`, placeholder values are keyword arguments.
+Naming your routes allows reverse URL generation with `ctx.url_for()`, placeholder values are keyword arguments. All
+names are cached the first time one is used, so routes should not be added, renamed, or removed once your application
+has started handling requests.
 
 ```python
 @app.get('/user/:id').name('show_user')

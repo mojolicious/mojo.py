@@ -3068,3 +3068,133 @@ def test_void_elements_with_content():
     dom = DOM('<br>')
     dom.at('br').append_content('x')
     assert str(dom) == '<br>x</br>'
+
+
+def test_markup_ends_at_first_gt_in_html():
+    dom = DOM('<!DOCTYPE foo bar><p>a<?php echo 1>b<![CDATA[ c >d<!DOCTYPE a [ b>e</p>')
+    types = ['doctype', 'tag', 'text', 'pi', 'text', 'cdata', 'text', 'doctype', 'text']
+    assert [node.type for node in dom.descendant_nodes()] == types
+    assert str(dom) == '<!DOCTYPE foo bar><p>a<?php echo 1?>b<![CDATA[ c ]]>d<!DOCTYPE a [ b>e</p>'
+
+    # Foreign content
+    dom = DOM('<svg><![CDATA[a>b]]></svg><![CDATA[a>b]]>')
+    assert dom.at('svg').text() == 'a>b'
+    assert str(dom) == '<svg><![CDATA[a>b]]></svg><![CDATA[a]]>b]]&gt;'
+
+
+def test_doctype_with_internal_subset():
+    dom = DOM('<?xml version="1.0"?><!DOCTYPE a [ <!ENTITY b "[c]"> ]><a>d</a>')
+    assert dom.at('a').text() == 'd'
+    assert dom.child_nodes()[1].content() == 'a [ <!ENTITY b "[c]"> ]'
+    dom = DOM('<?xml version="1.0"?><!DOCTYPE a []><a>d<b>]></b></a>')
+    assert dom.at('a > b').text() == ']>'
+    assert dom.child_nodes()[1].content() == 'a []'
+
+
+def test_tags_in_attributes_of_incomplete_tags():
+    dom = DOM('<a b=<a b=<a b=x 1<p c=<i d="e">f</p>')
+    assert str(dom) == '&lt;a b=&lt;a b=&lt;a b=x 1<p c="&lt;i" d="e">f</p>'
+    dom = DOM('<a b="<p>c</p>" 1 <a b="<i>d</i>" 1')
+    assert str(dom) == '&lt;a b=&quot;<p>c</p>&quot; 1 &lt;a b=&quot;<i>d</i>&quot; 1'
+
+
+def test_optional_end_tags_and_scopes():
+    dom = DOM('<table><tr><td>a<svg><tr><b>c<tr>d<svg><b><tr>e')
+    expected = '<table><tr><td>a<svg><tr><b>c</b></tr><tr>d<svg><b><tr>e</tr></b></svg></tr></svg></td></tr></table>'
+    assert str(dom) == expected
+    dom = DOM('<ruby><rt>a<ruby>b<rt>c</ruby><rt>d</ruby>')
+    assert str(dom) == '<ruby><rt>a<ruby>b<rt>c</rt></ruby></rt><rt>d</rt></ruby>'
+
+
+def _ids(elements):
+    return ' '.join(element.attr['id'] for element in elements)
+
+
+COMBINATORS = """
+<main>
+  <div id="a"><p id="b"><i id="c">C</i></p><p id="d">D</p><b id="e">E</b><p id="f">F</p></div>
+  <div id="g"><div id="h"><p id="i"><b id="j">J</b><i id="k">K</i></p></div><i id="l">L</i></div>
+</main>
+"""
+
+
+@pytest.mark.parametrize(
+    ('selector', 'ids'),
+    [
+        ('p:not(div div p)', 'b d f'),
+        ('p:is(div > p)', 'b d f i'),
+        ('p:not(p ~ p)', 'b i'),
+        ('p:is(b ~ p)', 'f'),
+        ('p:is(b + p)', 'f'),
+        ('p:not(p + b ~ p)', 'b d i'),
+        ('i:is(div p > i)', 'c k'),
+        ('div:has(i)', 'a g h'),
+        ('div:has(> i)', 'g'),
+        ('div:has(p b, > b)', 'a g h'),
+        ('div:has(p > b + i)', 'g h'),
+        ('p:has(~ b)', 'b d'),
+        ('p:has(+ b)', 'd'),
+        ('p:has(~ p ~ b)', 'b'),
+        ('div:has(p:not(#a p))', 'g h'),
+        ('div:has(u)', ''),
+        # The element itself does not count
+        ('p:has(* i)', ''),
+        ('div:has(div p)', 'g'),
+    ],
+)
+def test_combinators_in_pseudo_classes(selector, ids):
+    assert _ids(DOM(COMBINATORS).find(selector)) == ids
+
+
+def test_combinators_outside_of_element():
+    dom = DOM(COMBINATORS)
+    assert _ids(dom.at('#a').find('p:not(main p)')) == ''
+    assert _ids(dom.at('#a').find('p:is(main > * p)')) == 'b d f'
+    assert _ids(dom.at('#a').children('b ~ p')) == 'f'
+    assert _ids(dom.at('#f').preceding('p + p')) == 'd'
+    assert _ids(dom.at('#b').following('p ~ p')) == 'd f'
+    assert _ids(dom.at('#j').ancestors('div div')) == 'h'
+
+
+@pytest.mark.parametrize(
+    ('scope', 'selector', 'ids'),
+    [
+        ('#a', 'p:has(> i)', 'b'),
+        ('#a', '> p:has(> i)', 'b'),
+        ('#a', 'p:not(:has(> i))', 'd'),
+        ('#e', 'p:has(:scope > i)', 'f'),
+        (':root', '+ div:has(p:has(> i))', 'e'),
+        ('#a', '~ div i', 'g'),
+        ('#b', '+ p, > i', 'c d'),
+        ('#d', '+ p', ''),
+        ('#a', '> p:not(+ p)', 'b d'),
+    ],
+)
+def test_relative_selectors(scope, selector, ids):
+    dom = DOM(
+        '<div id="a"><p id="b"><i id="c"></i></p><p id="d"></p></div><div id="e"><p id="f"><i id="g"></i></p></div>'
+    )
+    assert _ids(dom.at(scope).find(selector)) == ids
+
+
+def test_combinators_in_deeply_nested_elements():
+    # Deeper than the recursion limit
+    dom = DOM('<b></b>')
+    for _ in range(2000):
+        dom.at('b').wrap('<b></b>')
+    assert len(dom.find('b:has(b b)')) == 1999
+    assert len(dom.find('b:has(b u)')) == 0
+    assert len(dom.find('b:not(b b)')) == 1
+    assert len(dom.find('b b b')) == 1999
+
+
+def test_siblings_in_different_order():
+    markup = ''.join(f'<b>{i}</b>-' for i in range(1, 4))
+    dom = DOM(markup)
+    assert [str(b.next()) for b in dom.find('b')] == ['<b>2</b>', '<b>3</b>', 'None']
+    assert [str(b.previous()) for b in dom.find('b')] == ['None', '<b>1</b>', '<b>2</b>']
+    assert [str(b.next_node()) for b in dom.find('b')] == ['-', '-', '-']
+    assert [str(b.previous_node()) for b in dom.find('b')] == ['None', '-', '-']
+    for element in dom.find('b'):
+        element.strip()
+    assert str(dom) == '1-2-3-'

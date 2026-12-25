@@ -1,17 +1,24 @@
 """Default helpers."""
 
 import linecache
+import os
+import platform
 import pprint
+import re
 import secrets
+import sys
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Unpack
 
+from mojolicious.logger import LogHistory
 from mojolicious.session import sign, verify
-from mojolicious.util import HTTPError, Markup, status_message
+from mojolicious.util import HTTPError, Markup, maybe_await, status_message
 from mojolicious.validator import mask_csrf_token
+from mojolicious.version import __version__
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -20,21 +27,24 @@ if TYPE_CHECKING:
     from mojolicious.router import Route
     from mojolicious.user_agent import RequestKwargs
 
+_PLACEHOLDER_RE = re.compile(r'(<[^>]+>|[:#*]\w+)')
+
 
 @dataclass(slots=True)
 class ExceptionInfo:
     """Information about an exception for the debug page."""
 
     message: str
-    frames: list[str]
+    frames: list[traceback.FrameSummary]
     line: int | None
     context: list[tuple[int, str]]
+    is_template: bool = False
 
     @classmethod
-    def from_exception(cls, error: BaseException, lines: int = 3) -> 'ExceptionInfo':
+    def from_exception(cls, error: BaseException, lines: int = 5) -> 'ExceptionInfo':
         message = ''.join(traceback.format_exception_only(error)).strip()
         stack = traceback.extract_tb(error.__traceback__)
-        frames = [f'File "{frame.filename}", line {frame.lineno}, in {frame.name}' for frame in reversed(stack)]
+        frames = list(reversed(stack))
         if not stack or (number := stack[-1].lineno) is None:
             return cls(message, frames, None, [])
         filename = stack[-1].filename
@@ -43,14 +53,17 @@ class ExceptionInfo:
             for num in range(max(number - lines, 1), number + lines + 1)
             if linecache.getline(filename, num)
         ]
-        return cls(message, frames, number, context)
+        return cls(message, frames, number, context, filename.endswith('.jinja'))
 
 
 @dataclass(slots=True)
 class RouteRow:
     """Route information for the debug page."""
 
-    pattern: str
+    # Text and placeholders take turns
+    parts: list[str]
+    path: str
+    depth: int
     methods: str
     name: str | None
     custom_name: bool
@@ -121,8 +134,7 @@ async def html_exception(ctx: 'Context', error: BaseException) -> bool:
     if await ctx.render(view='exception', format='html', maybe=True, status=status):
         return True
     if mode == 'development':
-        info = ExceptionInfo.from_exception(error)
-        return await ctx.render(view='mojo/debug', format='html', status=status, exception_info=info)
+        return await _render_debug(ctx, status, exception=ExceptionInfo.from_exception(error))
     return await ctx.render(view='mojo/exception', format='html', status=status)
 
 
@@ -135,8 +147,7 @@ async def html_not_found(ctx: 'Context') -> bool:
     if await ctx.render(view='not_found', format='html', maybe=True, status=404):
         return True
     if mode == 'development':
-        routes = _route_rows(ctx.app.router.children)
-        return await ctx.render(view='mojo/debug', format='html', status=404, routes=routes)
+        return await _render_debug(ctx, 404, routes=_route_rows(ctx.app.router.children))
     return await ctx.render(view='mojo/not_found', format='html', status=404)
 
 
@@ -247,9 +258,11 @@ async def proxy_post(ctx: 'Context', url: str, **options: Unpack['RequestKwargs'
 
 async def proxy_request(ctx: 'Context', method: str, url: str, **options: Unpack['RequestKwargs']) -> None:
     """Proxy a request to another server and stream the response back to the client, options are the same as for
-    `ctx.ua.request()`."""
+    `ctx.ua.request()`. Request headers, including cookies, have to be forwarded explicitly."""
     options['stream'] = True
     upstream = await ctx.ua.request(method, url, **options)
+    # The connection has to be released even if the content is never used, like after exceptions in hooks
+    ctx.on_finish(upstream.close)
     headers = upstream.headers.copy().dehop()
     is_head = ctx.req.method == 'HEAD'
     # The user agent has already decompressed the content, responses to HEAD requests have none, so their headers
@@ -343,19 +356,69 @@ def _error_status(error: BaseException) -> int:
     return 500
 
 
-def _route_rows(routes: list['Route'], depth: int = 0) -> list[RouteRow]:
+async def _or_error(fn: Callable[[], Any]) -> Any:
+    # The debug page has to work even if this is what caused the exception
+    try:
+        return await maybe_await(fn())
+    except Exception as error:
+        return f'{type(error).__name__}: {error}'
+
+
+async def _render_debug(ctx: 'Context', status: int, **data: Any) -> bool:
+    app, req = ctx.app, ctx.req
+
+    async def params() -> dict[str, str]:
+        return (await ctx.params()).to_dict()
+
+    data['request'] = {
+        'Request ID': req.request_id,
+        'Method': req.method,
+        'URL': req.url,
+        'Base URL': req.base_url,
+        # The request body might be invalid, too large or have been consumed already
+        'Parameters': await _or_error(params),
+        'Stash': {name: value for name, value in ctx.stash.items() if name != 'exception'},
+        # Loading the session with "ctx.session" would also store it again
+        'Session': ctx.session if ctx.is_session_active else await _or_error(lambda: app.session.load(ctx) or {}),
+    }
+    data['application'] = {
+        'Python': f'{platform.python_version()} ({sys.platform})',
+        'Mojolicious': __version__,
+        'Home': str(app.home),
+    }
+    data['more'] = {
+        'View paths': [str(path) for path in app.renderer.view_paths],
+        'Static paths': [str(path) for path in app.static.public_paths],
+        'Controller namespaces': app.router.namespaces,
+        'Config': app.config,
+        'Moniker': app.moniker,
+        'Name': sys.argv[0],
+        'Executable': sys.executable,
+        'PID': os.getpid(),
+        'Time': time.ctime(),
+    }
+    data['log'] = [
+        entry for handler in app.log.handlers if isinstance(handler, LogHistory) for entry in handler.entries
+    ]
+    data['version'] = __version__
+    return await ctx.render(view='mojo/debug', format='html', status=status, debug=data)
+
+
+def _route_rows(routes: list['Route'], depth: int = 0, parent: str = '') -> list[RouteRow]:
     rows: list[RouteRow] = []
     for route in routes:
         pattern = route.pattern
-        unparsed = pattern.unparsed or '/'
+        path = parent + pattern.unparsed
         rows.append(
             RouteRow(
-                pattern='  ' * depth + ('+' if depth > 0 else '') + unparsed,
-                methods=', '.join(route.methods) or '*',
+                parts=_PLACEHOLDER_RE.split(pattern.unparsed or '/'),
+                path=path or '/',
+                depth=depth,
+                methods='WebSocket' if route.is_websocket else ', '.join(route.methods),
                 name=route.custom_name or route.default_name,
                 custom_name=route.custom_name is not None,
                 regex=pattern.describe(is_endpoint=route.is_endpoint),
             )
         )
-        rows.extend(_route_rows(route.children, depth + 1))
+        rows.extend(_route_rows(route.children, depth + 1, path))
     return rows

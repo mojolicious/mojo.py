@@ -106,6 +106,15 @@ class TestHeaders:
         with pytest.raises(KeyError):
             del headers['Content-Type']
 
+    @pytest.mark.parametrize(('name', 'value'), [('X-Test', 'a\r\nb: c'), ('X-Test', 'a\nb'), ('X\rTest', 'a')])
+    def test_line_breaks(self, name, value):
+        headers = Headers([('X-Test', 'a')])
+        with pytest.raises(ValueError, match=r'Invalid characters in .+ header'):
+            headers.set(name, value)
+        with pytest.raises(ValueError, match=r'Invalid characters in .+ header'):
+            headers.append(name, value)
+        assert headers.to_dict() == {'X-Test': 'a'}
+
     def test_links(self):
         headers = Headers().set_links({'next': '/2', 'prev': '/0'})
         assert headers.get('Link') == '</2>; rel="next", </0>; rel="prev"'
@@ -153,9 +162,20 @@ class TestCookies:
 
     def test_quoted_values(self):
         assert parse_cookie('theme="dark,blue"; s=1') == {'theme': 'dark,blue', 's': '1'}
-        assert parse_cookie('a="x;y"; b="q\\"r"') == {'a': 'x;y', 'b': 'q"r'}
-        assert parse_cookie('=junk; a=b,c=d') == {'a': 'b', 'c': 'd'}
-        assert parse_cookie('a="unterminated; b=c')['b'] == 'c'
+        assert parse_cookie('b="q\\"r"; c=""; d=') == {'b': 'q"r', 'c': '', 'd': ''}
+        assert parse_cookie('=junk; junk; a=b,c=d') == {'a': 'b,c=d'}
+        # Quotes do not protect semicolons
+        assert parse_cookie('a="x; b=c"; d=e') == {'a': '"x', 'b': 'c"', 'd': 'e'}
+
+    def test_multiple_headers(self):
+        ctx = App().new_mock_context(headers=[('Cookie', 'a=b'), ('cookie', 'c=d,e')])
+        assert ctx.req.cookies == {'a': 'b', 'c': 'd,e'}
+
+    @pytest.mark.parametrize('options', [{'name': 'a;b'}, {'name': 'a', 'domain': 'b;c'}, {'name': 'a', 'path': '/;b'}])
+    def test_invalid_characters(self, options):
+        with pytest.raises(ValueError, match='Invalid characters in cookie'):
+            stringify_cookie(value='works', **options)
+        assert stringify_cookie('a', 'b;c') == 'a=b%3Bc'
 
     def test_cookie_options(self):
         app = App()

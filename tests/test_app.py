@@ -196,6 +196,14 @@ async def schema(ctx):
     await ctx.render(json={'valid': result.is_valid, 'errors': [e.message for e in result.errors]})
 
 
+@app.get('/deep')
+async def deep(ctx):
+    def recurse(depth):
+        return recurse(depth - 1) if depth else 1 / 0
+
+    recurse(9)
+
+
 @app.get('/boom')
 async def boom(ctx):
     raise ValueError('Boom!')
@@ -430,8 +438,28 @@ class TestRendering:
     def test_debug_pages(self, t):
         app.exception_format = 'html'
         try:
-            t.get_ok('/missing').status_is(404).text_like('h2', 'Page Not Found').element_exists('td pre')
+            t.get_ok('/missing?a=b').status_is(404).text_like('h2', 'Page Not Found').element_exists('td pre')
+            t.header_exists_not('Set-Cookie').element_exists('html[data-bs-theme=light]')
+            t.text_is('.failed-request', 'No route could generate a response for GET /missing')
+            t.text_like('#request .language-python', r"\{'a': 'b'\}").text_like('.mojo-terminal pre span', r'\[trace\]')
+            # Only the first few routes are visible right away
+            t.element_count_is('.route-list > table [data-route]', 15).element_exists('#more-routes [data-route]')
+            t.element_exists('[data-route="/echo WebSocket echo"] .name-generated')
+            t.element_exists('[data-route="/example GET welcome"] .name-custom')
             t.get_ok('/boom').status_is(500).text_like('#error', 'ValueError: Boom!')
+            t.text_like('#context .important code', 'Boom!').element_count_is('.mojo-frames > table tr', 5)
+            t.element_exists_not('#frames').text_like('.mojo-log-error', 'ValueError: Boom!')
+            t.get_ok('/missing', headers={'Cookie': 'mojo_theme=dark'}).element_exists('html[data-bs-theme=dark]')
+            t.get_ok('/deep').status_is(500).element_count_is('.mojo-frames > table tr', 5)
+            t.element_exists('#frames tr').text_is('#trace .tap-more', 'Show 10 more')
+            # Static files used by the page
+            for selector, name in (('script', 'src'), ('link[rel=stylesheet]', 'href')):
+                t.get_ok('/missing')
+                t.get_ok(t.run(t.res.html()).at(selector).attr[name]).status_is(200)
+            # Broken and already consumed request bodies
+            headers = {'Content-Type': 'multipart/form-data; boundary=b'}
+            t.post_ok('/missing', headers=headers, body=b'--x\r\ngarbage').status_is(404)
+            t.text_like('#request tr:nth-child(5) .value pre', '^HTTPError: ').text_like('h2', 'Page Not Found')
             app.mode = 'production'
             t.get_ok('/missing').status_is(404).element_exists('#not-found')
             t.get_ok('/boom').status_is(500).element_exists('#raptor')

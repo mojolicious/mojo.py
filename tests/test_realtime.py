@@ -209,6 +209,8 @@ class TestStreaming:
         assert event == SSEEvent(text='a\nb', type='greeting', id='1')
         assert rest == b'data: partial'
         assert parse_event(b': comment\n\ndata: x\n\n') == (SSEEvent(text='x'), b'')
+        assert parse_event(b'event: a\nid: 1\n\nevent:\ndata\n\n') == (SSEEvent(text=''), b'')
+        assert parse_event(b'event: a\nid: 1\n\n') == (None, b'')
         assert parse_event(b'data: \xff\n\ndata: ok\n\n') == (SSEEvent(text='ok'), b'')
         assert build_event(SSEEvent(comment='keep alive')) == b': keep alive\r\n\r\n'
 

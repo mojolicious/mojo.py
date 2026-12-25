@@ -78,6 +78,9 @@ $ uv run coverage run -m pytest && uv run coverage combine && uv run coverage re
 $ uv run --group docs sphinx-build -W -b html docs docs/_build/html
 ```
 
+The CSS and JavaScript of the development pages are built from the `assets` directory with [Vite](https://vite.dev). You
+only need Node.js if you change them, run `npm ci && npm run build` and include the generated files in your pull request.
+
 From 1.0 onward all public APIs are covered by our [compatibility promise](FAQ.md), so changes that might break
 existing applications need a deprecation period. New dependencies are only added when the standard library cannot do
 the job just as well, and they always have to be hidden behind Mojolicious APIs.

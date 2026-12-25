@@ -39,6 +39,22 @@ class TestContext:
         assert asyncio.run(ctx.render(view='missing', maybe=True)) is False
         assert repr(UNSET) == 'UNSET'
 
+    def test_url_for_does_not_leave_host(self):
+        app = App()
+
+        @app.get('/*path')
+        async def current(ctx):
+            await ctx.render(text=ctx.url_for('current'))
+
+        with app.test_ua() as t:
+            t.get_ok(f'{t.url}//example.com/foo').body_is('/.//example.com/foo')
+            t.get_ok('/%2Fexample.com/foo').body_is('/.//example.com/foo')
+            t.get_ok('/%5Cexample.com/foo').body_is('/%5Cexample.com/foo')
+            t.get_ok('/%09/example.com/foo').body_is('/%09/example.com/foo')
+            t.get_ok('/foo//bar').body_is('/foo//bar')
+        # Protocol relative URLs still work
+        assert app.new_mock_context().url_for('//example.com/foo') == '//example.com/foo'
+
     def test_mock_context_response(self):
         ctx = App().new_mock_context()
         asyncio.run(ctx.render(text='Mock'))

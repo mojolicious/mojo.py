@@ -44,19 +44,7 @@ class TestRouter:
         removed = app.get('/removed').to(lambda ctx: ctx.render(text='Removed'))
         removed.remove()
         assert removed.parent is None
-        assert app.router.lookup('foo') is foo
-        # Added after the first lookup
-        bar = app.get('/bar').name('bar')
-        assert app.router.lookup('bar') is bar
-        assert app.router.lookup('missing') is None
-        # Renamed and removed after the first lookup
-        bar.name('baz')
-        assert app.router.lookup('baz') is bar
-        assert app.router.lookup('bar') is None
-        bar.remove()
-        assert app.router.lookup('baz') is None
         decorated = app.get('/decorated')
-        assert app.router.lookup('decorated') is decorated
 
         # Decorated functions rename their route
         @decorated
@@ -64,6 +52,10 @@ class TestRouter:
 
         assert app.router.lookup('named_by_function') is decorated
         assert app.router.lookup('decorated') is None
+        assert app.router.lookup('foo') is foo
+        # Routes are final after the first lookup
+        app.get('/late').name('late')
+        assert app.router.lookup('late') is None
         assert Plan().render() == ('', False)
 
         with app.test_ua() as t:

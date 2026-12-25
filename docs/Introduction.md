@@ -774,7 +774,7 @@ ECHO = """
     <title>Echo</title>
     <script>
       const ws = new WebSocket('{{ url_for('json_echo') }}');
-      ws.onmessage = event => { document.body.innerHTML += JSON.parse(event.data).msg };
+      ws.onmessage = event => { document.body.append(JSON.parse(event.data).msg) };
       ws.onopen = event => { ws.send(JSON.stringify({msg: 'I ♥ Mojolicious!'})) };
     </script>
   </head>

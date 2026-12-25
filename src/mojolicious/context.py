@@ -547,7 +547,8 @@ class Context:
         if fragment is not None:
             path += '#' + quote(fragment)
         if not absolute and not websocket:
-            return path
+            # Browsers would mistake a path like "//example.com" for another host
+            return '/.' + path if _HOST_PATH_RE.match(path) is not None else path
         url = self.req.base_url + path
         return 'ws' + url.removeprefix('http') if websocket else url
 
@@ -592,6 +593,8 @@ def _escape_target(target: str) -> str:
 
 # URLs with a scheme (like "mailto:"), protocol relative URLs and fragments are used as they are (like Perl)
 _ABSOLUTE_RE = re.compile(r'(?:[^:/?#]+:|//|#)')
+# Browsers ignore tabs and line breaks, and treat backslashes like slashes
+_HOST_PATH_RE = re.compile(r'/[\t\r\n]*[/\\]')
 
 
 def _is_absolute(url: str) -> bool:

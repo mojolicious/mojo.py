@@ -1,5 +1,6 @@
 """Plugins: configuration, mount, and proxy helpers."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -127,8 +128,12 @@ class TestMount:
         # Changed after mounting, the mounted app gets them when the server starts
         app.max_request_size = 10
         app.secrets = ['s3cret']
+        app.mode = 'production'
+        app.log.setLevel('ERROR')
         with app.test_ua() as t:
             assert chat.secrets == ['s3cret']
+            assert chat.mode == 'production'
+            assert chat.log.level == app.log.level
             t.websocket_ok('/chat/ws').message_ok().message_like(r'^ws://127\.0\.0\.1:\d+/chat/ws$').close_ok()
             t.post_ok('/chat/upload', body=b'x' * 10).body_is('10')
             t.post_ok('/chat/upload', body=b'x' * 11).status_is(413)
@@ -242,6 +247,38 @@ class TestProxy:
                     t.header_is('Content-Length', str(len('Proxied ' * 200)))
                 pool = frontend.ua._client._transport._pool  # pyright: ignore[reportAttributeAccessIssue]
                 assert not [connection for connection in pool.connections if not connection.is_idle()]
+
+    def test_proxy_releases_connection_after_exception(self):
+        backend = App()
+
+        @backend.get('/data')
+        async def data(ctx):
+            await ctx.render(text='Proxied')
+
+        frontend = App()
+
+        @frontend.hook('send:before')
+        async def fail_once(ctx, body):
+            if not ctx.stash.get('failed'):
+                ctx.stash['failed'] = True
+                raise RuntimeError('Hook failed')
+
+        with backend.test_ua() as backend_t:
+
+            @frontend.get('/proxy')
+            async def proxy(ctx):
+                await ctx.proxy_get(backend_t.url + '/data')
+
+            with frontend.test_ua() as t:
+                t.get_ok('/proxy').status_is(500)
+                pool = frontend.ua._client._transport._pool  # pyright: ignore[reportAttributeAccessIssue]
+                # The connection is released right after the response has been sent
+                for _ in range(100):
+                    if all(connection.is_idle() for connection in pool.connections):
+                        break
+                    t.run(asyncio.sleep(0.05))
+                else:
+                    pytest.fail('Upstream connection has not been released')
 
     def test_proxy_does_not_share_cookies(self):
         backend = App()

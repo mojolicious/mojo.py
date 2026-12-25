@@ -64,8 +64,8 @@ class ServerRequest(Body):
         >>> ctx.req.cookies.get('user')
         """
         if self._cookies is None:
-            header = self.get('Cookie')
-            self._cookies = parse_cookie(header) if header is not None else {}
+            # HTTP/2 clients can split cookies into multiple headers, which have to be joined with semicolons (RFC 9113)
+            self._cookies = parse_cookie('; '.join(self.headers.get_all('Cookie')))
         return self._cookies
 
     @property

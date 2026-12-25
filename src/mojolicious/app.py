@@ -13,7 +13,7 @@ from mojolicious.cli import CLI
 from mojolicious.context import Context
 from mojolicious.headers import Headers
 from mojolicious.hooks import APP_HOOKS, AppHook, Hook, Hooks
-from mojolicious.logger import default_level
+from mojolicious.logger import LogHistory, default_level
 from mojolicious.mime import Mime
 from mojolicious.plugins.mount import Mount
 from mojolicious.renderer import Renderer
@@ -81,6 +81,9 @@ class App:
 
         self.log = logging.getLogger(f'mojolicious.app.{self.moniker}')
         self.log.setLevel(default_level(self.mode))
+        # Applications with the same moniker share a logger
+        if self.mode == 'development' and not any(isinstance(handler, LogHistory) for handler in self.log.handlers):
+            self.log.addHandler(LogHistory())
 
         self.renderer.view_paths.insert(0, self.home / 'views')
         self.static.public_paths.insert(0, self.home / 'public')

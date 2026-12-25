@@ -44,7 +44,8 @@ def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None =
     """Mount any ASGI application under a path prefix, including other Mojolicious applications.
 
     Mounted applications are started and stopped together with the parent, other ASGI applications with lifespan
-    events. Mounted Mojolicious applications also share secrets with the parent.
+    events. Mounted Mojolicious applications also use the `mode`, log level, `secrets` and `max_request_size` of the
+    parent.
 
     >>> app.plugin(mount, app=blog, path='/blog')
     >>> app.plugin(mount, app=fastapi_app, path='/api', host=r'^api\\.example\\.com$')
@@ -60,13 +61,18 @@ def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None =
         return entry
 
     if isinstance(app, App):
-        app.secrets = parent.secrets
-        app.max_request_size = parent.max_request_size
+
+        def share() -> None:
+            app.secrets = parent.secrets
+            app.max_request_size = parent.max_request_size
+            app.mode = parent.mode
+            app.log.setLevel(parent.log.level)
+
+        share()
 
         async def start(_: 'App') -> None:
             # Again, because the parent might have changed them after mounting
-            app.secrets = parent.secrets
-            app.max_request_size = parent.max_request_size
+            share()
             app.warmup()
             await app.hooks.server_start(app)
 
