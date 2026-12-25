@@ -225,6 +225,48 @@ class TestExceptions:
         assert info.line is not None
         assert any("raise KeyError('x')" in code for _, code in info.context)
 
+    def test_template_exceptions(self, tmp_path: Path):
+        views = tmp_path / 'views'
+        views.mkdir()
+        (views / 'undefined.html.jinja').write_text('<p>\n{% if true %}\n{{ missing.name }}\n{% endif %}\n')
+        (views / 'filter.html.jinja').write_text('a\nb\n{{ [1, "a"] | sum }}\n')
+        (views / 'syntax.html.jinja').write_text('a\n{% if %}\n')
+        (views / 'include.html.jinja').write_text('a\n\n{{ include("undefined") }}\n')
+        (views / 'helper.html.jinja').write_text('a\n{{ broken() }}\n')
+        app = App(home=tmp_path)
+
+        @app.helper('broken')
+        def broken(ctx):
+            raise ValueError('Broken helper')
+
+        @app.get('/view/:name')
+        async def view(ctx):
+            await ctx.render(view=ctx.stash['name'])
+
+        @app.get('/inline')
+        async def inline(ctx):
+            await ctx.render(inline='a\n{{ 1 / 0 }}\nb\n')
+
+        @app.get('/inline_syntax')
+        async def inline_syntax(ctx):
+            await ctx.render(inline='a\nb\n{% if %}\n')
+
+        with app.test_ua() as t:
+            app.exception_format = 'html'
+            for path, line, code in [
+                ('/view/undefined', '3', '{{ missing.name }}'),
+                ('/view/filter', '3', '{{ [1, "a"] | sum }}'),
+                ('/view/syntax', '2', '{% if %}'),
+                ('/view/include', '3', '{{ missing.name }}'),
+                ('/inline', '2', '{{ 1 / 0 }}'),
+                ('/inline_syntax', '3', '{% if %}'),
+            ]:
+                t.get_ok(path).status_is(500).text_is('.important .line-number', line)
+                t.text_is('.important .language-django', code)
+            # The helper is more interesting than the template
+            t.get_ok('/view/helper').status_is(500).text_like('.important .language-python', 'Broken helper')
+            assert 'helper.html.jinja<span>:2</span>' in t.run(t.res.text())
+
     def test_http_error_404_renders_not_found(self, tmp_path: Path):
         (tmp_path / 'views').mkdir()
         (tmp_path / 'views' / 'not_found.html.jinja').write_text('Custom not found')

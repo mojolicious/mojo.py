@@ -31,6 +31,7 @@
     `//example.com/foo`.
   * Fixed a security issue where Mojolicious applications mounted into an application in production mode could still
     show the exception page for development mode.
+  * Fixed line numbers of exceptions in templates, the exception page now shows the template for them.
   * Fixed control characters in log messages not being escaped.
   * Fixed `Proxy-Authorization` headers being forwarded when following redirects.
   * Fixed invalid URLs and redirects to invalid URLs not raising a `UserAgentError`.

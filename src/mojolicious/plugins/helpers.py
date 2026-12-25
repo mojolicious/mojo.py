@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Unpack
 
 from mojolicious.logger import LogHistory
+from mojolicious.plugins.jinja import JINJA_PATH
 from mojolicious.session import sign, verify
 from mojolicious.util import HTTPError, Markup, maybe_await, status_message
 from mojolicious.validator import mask_csrf_token
@@ -45,15 +46,16 @@ class ExceptionInfo:
         message = ''.join(traceback.format_exception_only(error)).strip()
         stack = traceback.extract_tb(error.__traceback__)
         frames = list(reversed(stack))
-        if not stack or (number := stack[-1].lineno) is None:
+        # Show the template if the exception was raised by Jinja
+        frame = next((frame for frame in frames if not frame.filename.startswith(JINJA_PATH)), None)
+        if frame is None or (number := frame.lineno) is None:
             return cls(message, frames, None, [])
-        filename = stack[-1].filename
-        context = [
-            (num, linecache.getline(filename, num).rstrip('\n'))
-            for num in range(max(number - lines, 1), number + lines + 1)
-            if linecache.getline(filename, num)
-        ]
-        return cls(message, frames, number, context, filename.endswith('.jinja'))
+        source: str | None = getattr(error, 'template_source', None)
+        is_inline = source is not None and frame.filename in ('<template>', '<unknown>')
+        code = source.splitlines() if source is not None and is_inline else linecache.getlines(frame.filename)
+        start = max(number - lines, 1)
+        context = [(num, line.rstrip('\n')) for num, line in enumerate(code[start - 1 : number + lines], start)]
+        return cls(message, frames, number, context, is_inline or frame.filename.endswith('.jinja'))
 
 
 @dataclass(slots=True)

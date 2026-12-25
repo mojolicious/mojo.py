@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 # Formats that are markup and need to be escaped automatically
 ESCAPE_FORMATS = frozenset(['html', 'htm', 'xhtml', 'xml', 'svg'])
 
+# Location of Jinja itself, its own code is never interesting for debugging
+JINJA_PATH = str(Path(jinja2.__file__).parent)
+
 
 class JinjaEngine:
     """Render views with Jinja2 in async mode, so helpers can be async functions.
@@ -65,7 +68,11 @@ class JinjaEngine:
         variables.update(ctx=ctx, stash=ctx.stash, content=ctx.content, view=options)
 
         # Top-level variables like "{% set layout = 'default' %}" are exported by the template module
-        module = await template.make_module_async(variables)
+        try:
+            module = await template.make_module_async(variables)
+        except Exception:
+            # Make the traceback point to the template instead of the generated code
+            self.env.handle_exception()
         if isinstance(layout := getattr(module, 'layout', None), str):
             options.layout = layout
         return str(module)

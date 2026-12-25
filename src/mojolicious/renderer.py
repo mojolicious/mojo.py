@@ -191,7 +191,13 @@ class Renderer:
     async def _render_inline(self, ctx: 'Context', options: RenderOptions) -> RenderResult | None:
         if (engine := self.engines.get(options.engine or self.default_engine)) is None:
             return None
-        return RenderResult((await engine.render(ctx, options)).encode(), options.format or self.default_format)
+        try:
+            output = await engine.render(ctx, options)
+        except Exception as error:
+            # There is no file the debug page could read the source from
+            error.__dict__.setdefault('template_source', options.inline)
+            raise
+        return RenderResult(output.encode(), options.format or self.default_format)
 
     async def _render_view(self, ctx: 'Context', options: RenderOptions) -> RenderResult | None:
         view = self.find_view(options)
