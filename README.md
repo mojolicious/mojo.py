@@ -113,3 +113,13 @@ app.start()
 ## Want to know more?
 
 Take a look at our excellent [documentation](https://mojolicious.github.io/mojo.py/)!
+
+## Development
+
+All commands for running the tests and checks are in the
+[contributing guide](https://github.com/mojolicious/mojo.py/blob/main/docs/Contributing.md).
+
+To make a release, remove the `.dev0` suffix from the version in `src/mojolicious/version.py`, replace `unreleased` with
+the date in `CHANGELOG.md`, commit, then push the tag `vX.Y.Z`. GitHub Actions will publish the package to PyPI and
+create the GitHub release. Afterwards, change the version to the next one with a `.dev0` suffix, and add an `unreleased`
+section for it to `CHANGELOG.md`.
