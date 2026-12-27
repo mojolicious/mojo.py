@@ -45,10 +45,12 @@ def docstrings(path: Path) -> list[str]:
 @pytest.mark.parametrize('path', MODULES, ids=lambda path: path.relative_to(SRC).as_posix())
 def test_inline_examples(path: Path):
     name = '.'.join(path.relative_to(SRC).with_suffix('').parts).removesuffix('.__init__')
+    # Code without a file, so coverage does not look for one
+    filename = f'<{name}>'
     for docstring in docstrings(path):
         examples = doctest.DocTestParser().get_examples(docstring)
         for example in examples:
-            compile(example.source, name, 'exec', flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+            compile(example.source, filename, 'exec', flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
 
         # Only examples that show results are self-contained
         if not any(example.want for example in examples):
@@ -58,7 +60,7 @@ def test_inline_examples(path: Path):
         scope['ctx'] = app.new_mock_context(headers=[('Host', 'example.com')])
         for example in examples:
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                exec(compile(example.source, name, 'single'), scope)
+                exec(compile(example.source, filename, 'single'), scope)
             if example.want:
                 assert output.getvalue() == example.want, example.source
 
