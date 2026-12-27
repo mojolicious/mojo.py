@@ -7,6 +7,8 @@
 
   * Added WebSocket subprotocol negotiation with `ctx.accept(protocols=['v2.chat', 'v1.chat'])`, the first one that has
     also been requested by the client is selected.
+  * Added the `with_jar` option to `UserAgent` requests and WebSocket connections, to not use the cookie jar for a single
+    request.
 
 ### Incompatible Changes
 
@@ -18,6 +20,8 @@
   * Static files are only served for canonical paths, and no longer for paths like `/static//app.css` and
     `/static/app.css/`.
   * `Authorization` headers now take precedence over the `auth` option of `UserAgent`.
+  * `app.ua` and `ctx.ua` now keep cookies, like in Mojolicious and mojo.js. Use `with_jar=False` for requests made for
+    a specific user, the proxy helpers do that by default.
 
 ### Bug Fixes
 

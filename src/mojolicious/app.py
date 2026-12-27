@@ -328,8 +328,7 @@ class App:
         if self._ua is None:
             from mojolicious.user_agent import UserAgent
 
-            # Shared by all requests, so cookies from one user's upstream response must not reach another user
-            self._ua = UserAgent(cookies=False)
+            self._ua = UserAgent()
             # Registered late, so other "app:stop" hooks can still use the user agent
             self.hooks.add_hook('app:stop', self._close_ua)
         return self._ua

@@ -238,6 +238,59 @@ class TestUserAgent:
             assert t.run(login_and_check(True)) == 'sri'
             assert t.run(login_and_check(False)) == 'anonymous'
 
+    def test_with_jar(self):
+        app = App()
+
+        @app.get('/login/:name')
+        async def login(ctx):
+            ctx.res.set_cookie('sid', ctx.stash['name'], path='/')
+            await ctx.redirect_to('whoami')
+
+        @app.get('/whoami')
+        async def whoami(ctx):
+            await ctx.render(text=ctx.req.cookies.get('sid', 'anonymous'))
+
+        @app.websocket('/ws/:name')
+        async def ws(ctx):
+            ctx.res.set_cookie('sid', ctx.stash['name'], path='/')
+            ws = await ctx.accept()
+            await ws.send(ctx.req.cookies.get('sid', 'anonymous'))
+
+        with app.test_ua() as t:
+
+            async def cookies() -> None:
+                async with UserAgent(base_url=t.url, max_redirects=1) as ua:
+
+                    async def get(url: str, **options: Any) -> str:
+                        return await (await ua.get(url, **options)).text()
+
+                    async def connect(name: str, **options: Any) -> str | bytes | None:
+                        async with ua.websocket(f'/ws/{name}', **options) as ws:
+                            return await ws.receive()
+
+                    # Nothing is stored, not even for redirects
+                    assert await get('/login/sri', with_jar=False) == 'anonymous'
+                    assert await connect('sri', with_jar=False) == 'anonymous'
+                    assert await get('/whoami') == 'anonymous'
+
+                    # Nothing is sent or replaced
+                    assert await get('/login/sri') == 'sri'
+                    assert await get('/whoami', with_jar=False) == 'anonymous'
+                    assert await get('/whoami', with_jar=False, headers={'Cookie': 'sid=custom'}) == 'custom'
+                    assert await get('/login/marcus', with_jar=False) == 'anonymous'
+                    assert await connect('marcus', with_jar=False) == 'anonymous'
+                    assert await connect('joel') == 'sri'
+                    assert await get('/whoami') == 'joel'
+
+                    # Concurrent requests do not affect each other
+                    results = await asyncio.gather(*(get('/whoami', with_jar=i % 2 == 0) for i in range(4)))
+                    assert results == ['joel', 'anonymous', 'joel', 'anonymous']
+
+                    ua.add_hook('request', lambda ua, options: setattr(options, 'with_jar', False))
+                    assert await get('/whoami') == 'anonymous'
+
+            t.run(cookies())
+
     def test_custom_headers(self):
         app = App()
 

@@ -69,6 +69,8 @@ res = await ua.request(
     auth='user:password',
     # Read the body lazily, for large responses or Server-Sent Events
     stream=False,
+    # Use the cookie jar, to send and store cookies
+    with_jar=True,
 )
 res = await ua.put('https://example.com/api', json={'hello': 'world'})
 res = await ua.post('https://example.com/api', yaml={'hello': 'world'})
@@ -116,9 +118,16 @@ async with UserAgent() as ua:
 
 Cookies are stored and sent automatically, for the whole lifetime of the user-agent.
 
-The `app.ua` and `ctx.ua` user-agent is shared by all requests, so it does not keep cookies at all, otherwise cookies
-from one user's upstream response would be sent with requests made for other users. Use your own `UserAgent()` for
-sessions with other sites.
+They can also be disabled for a single request, including redirects. Cookies are then neither sent from the cookie jar,
+nor stored in it.
+
+```python
+res = await ua.get('https://mojolicious.org', with_jar=False)
+```
+
+The `app.ua` and `ctx.ua` user-agent is shared by all requests, and so are its cookies. Use `with_jar=False` for requests
+made for a specific user, otherwise their cookies would also be sent with requests made for other users. The proxy
+helpers do that by default.
 
 ### WebSockets
 

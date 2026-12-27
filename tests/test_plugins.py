@@ -299,8 +299,18 @@ class TestProxy:
             async def proxy(ctx):
                 await ctx.proxy_get(f'{backend_t.url}/{ctx.stash["target"]}')
 
+            @frontend.get('/shared/:target')
+            async def shared(ctx):
+                await ctx.proxy_get(f'{backend_t.url}/{ctx.stash["target"]}', with_jar=True)
+
             with frontend.test_ua() as t:
-                # The cookie still reaches the client, but app.ua does not keep it for the next user
+                # The cookie still reaches the client, but it is not kept for the next user
                 t.get_ok('/proxy/login').status_is(200).header_like('Set-Cookie', r'^sid=alice')
                 t.ua.clear_cookies()
+                t.get_ok('/shared/whoami').status_is(200).body_is('anonymous')
+
+                # Cookies of the application are only sent if that has been requested
+                t.get_ok('/shared/login').status_is(200)
+                t.ua.clear_cookies()
                 t.get_ok('/proxy/whoami').status_is(200).body_is('anonymous')
+                t.get_ok('/shared/whoami').status_is(200).body_is('alice')

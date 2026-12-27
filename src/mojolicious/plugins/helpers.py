@@ -262,6 +262,8 @@ async def proxy_request(ctx: 'Context', method: str, url: str, **options: Unpack
     """Proxy a request to another server and stream the response back to the client, options are the same as for
     `ctx.ua.request()`. Request headers, including cookies, have to be forwarded explicitly."""
     options['stream'] = True
+    # Cookies belong to the client and not the application
+    options.setdefault('with_jar', False)
     upstream = await ctx.ua.request(method, url, **options)
     # The connection has to be released even if the content is never used, like after exceptions in hooks
     ctx.on_finish(upstream.close)

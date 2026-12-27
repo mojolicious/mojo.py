@@ -33,6 +33,9 @@ from mojolicious.websocket import WebSocket
 type FileUpload = Path | tuple[str, bytes] | tuple[str, bytes, str]
 type Query = Mapping[str, Any] | Params
 
+# Request extension that tells our httpx2 event hooks if the cookie jar should be used
+_WITH_JAR = 'mojo.with_jar'
+
 
 @dataclass
 class RequestOptions:
@@ -49,6 +52,7 @@ class RequestOptions:
     files: Mapping[str, FileUpload] | None = None
     auth: str | None = None
     stream: bool = False
+    with_jar: bool = True
 
 
 class RequestKwargs(TypedDict, total=False):
@@ -63,6 +67,7 @@ class RequestKwargs(TypedDict, total=False):
     files: Mapping[str, FileUpload] | None
     auth: str | None
     stream: bool
+    with_jar: bool
 
 
 class WebSocketKwargs(TypedDict, total=False):
@@ -73,6 +78,7 @@ class WebSocketKwargs(TypedDict, total=False):
     json: bool
     protocols: list[str] | None
     auth: str | None
+    with_jar: bool
 
 
 @dataclass
@@ -85,6 +91,7 @@ class WebSocketOptions:
     json: bool = False
     protocols: list[str] = field(default_factory=list[str])
     auth: str | None = None
+    with_jar: bool = True
 
 
 class UserAgent:
@@ -126,9 +133,13 @@ class UserAgent:
             transport=transport,
             verify=verify,
         )
-        jar = self._client.cookies.jar
-        # An empty allow-list means nothing is stored or sent (like "cookieJar = null" in mojo.js)
-        jar.set_policy(_CookiePolicy(jar) if cookies else http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+        # The cookie jar of httpx2 cannot be skipped for a single request, so it is disabled with an empty allow-list,
+        # and we use our own
+        self._client.cookies.jar.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+        self._cookies = httpx2.Cookies()
+        self._cookies.jar.set_policy(_CookiePolicy(self._cookies.jar))
+        if cookies:
+            self._client.event_hooks = {'request': [self._send_cookies], 'response': [self._store_cookies]}
         if client_debug():
             debug_client(self._client)
 
@@ -154,7 +165,7 @@ class UserAgent:
 
     def clear_cookies(self) -> None:
         """Forget all cookies."""
-        self._client.cookies.clear()
+        self._cookies.clear()
 
     async def delete(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
         """Perform a `DELETE` request."""
@@ -202,8 +213,10 @@ class UserAgent:
         files: Mapping[str, FileUpload] | None = None,
         auth: str | None = None,
         stream: bool = False,
+        with_jar: bool = True,
     ) -> UserAgentResponse:
-        """Perform an HTTP request, the body is read lazily if `stream` is enabled.
+        """Perform an HTTP request, the body is read lazily if `stream` is enabled, and the cookie jar is not used if
+        `with_jar` is disabled.
 
         >>> res = await ua.post('/search', form={'q': 'mojo'}, headers={'Accept': 'application/json'})
         >>> res = await ua.post('/upload', form={'title': 'Hi'}, files={'file': Path('test.txt')})
@@ -211,11 +224,12 @@ class UserAgent:
         options = RequestOptions(
             method=method.upper(), url=url, headers=dict(headers or {}), query=query,
             body=body.encode() if isinstance(body, str) else body, json=json, yaml=yaml, form=form, files=files,
-            auth=auth, stream=stream,
+            auth=auth, stream=stream, with_jar=with_jar,
         )  # fmt: skip
         await self.hooks.run_hook('request', self, options)
 
         request_headers = self._headers(options)
+        extensions = {_WITH_JAR: options.with_jar}
         content: bytes | AsyncIterable[bytes] | None = options.body
         data: dict[str, Any] | None = None
         files_data: dict[str, tuple[str, bytes | BinaryIO] | tuple[str, bytes | BinaryIO, str]] | None = None
@@ -243,14 +257,14 @@ class UserAgent:
                 replay = {'content': content, 'data': data, 'files': files_data}
             request = self._client.build_request(
                 options.method, options.url, params=_query(options.query), headers=request_headers, content=content,
-                data=data, files=files_data,
+                data=data, files=files_data, extensions=extensions,
             )  # fmt: skip
             response = await self._client.send(request, stream=True)
             for _ in range(self.max_redirects):
                 if (redirect := _redirect(request, response, replay)) is None:
                     break
                 await response.aclose()
-                request = self._client.build_request(**redirect)
+                request = self._client.build_request(**redirect, extensions=extensions)
                 response = await self._client.send(request, stream=True)
         except (httpx2.HTTPError, httpx2.InvalidURL) as error:
             # Redirects to an invalid URL
@@ -284,6 +298,7 @@ class UserAgent:
         json: bool = False,
         protocols: list[str] | None = None,
         auth: str | None = None,
+        with_jar: bool = True,
     ) -> AsyncGenerator[WebSocket]:
         """Open a WebSocket connection.
 
@@ -292,8 +307,9 @@ class UserAgent:
         ...     print(await ws.receive())
         """
         options = WebSocketOptions(
-            url=url, headers=dict(headers or {}), query=query, json=json, protocols=protocols or [], auth=auth
-        )
+            url=url, headers=dict(headers or {}), query=query, json=json, protocols=protocols or [], auth=auth,
+            with_jar=with_jar,
+        )  # fmt: skip
         await self.hooks.run_hook('websocket', self, options)
 
         request_headers = self._headers(options)
@@ -301,8 +317,9 @@ class UserAgent:
         ws_url = re.sub(r'^ws(s?)://', r'http\1://', options.url, flags=re.IGNORECASE)
         try:
             async with self._client.websocket(
-                ws_url, params=_query(options.query), headers=request_headers, subprotocols=options.protocols or None
-            ) as session:
+                ws_url, params=_query(options.query), headers=request_headers, subprotocols=options.protocols or None,
+                extensions={_WITH_JAR: options.with_jar},
+            ) as session:  # fmt: skip
                 ws = _ClientWebSocket(session, json_mode=options.json)
                 try:
                     yield ws
@@ -320,6 +337,14 @@ class UserAgent:
         if options.auth is not None:
             headers.setdefault('Authorization', 'Basic ' + base64.b64encode(options.auth.encode()).decode())
         return headers
+
+    async def _send_cookies(self, request: httpx2.Request) -> None:
+        if request.extensions[_WITH_JAR]:
+            self._cookies.set_cookie_header(request)
+
+    async def _store_cookies(self, response: httpx2.Response) -> None:
+        if response.request.extensions[_WITH_JAR]:
+            self._cookies.extract_cookies(response)
 
 
 class _ClientWebSocket(WebSocket):

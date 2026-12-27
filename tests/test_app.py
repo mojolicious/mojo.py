@@ -537,6 +537,13 @@ class TestClient:
 
         assert t.run(request()) == (200, 'User 23: /user/24 /user/23', 'Welcome!', 'echo: ua')
 
+    def test_user_agent_cookies(self, t):
+        async def request():
+            app.ua.clear_cookies()
+            return [await (await app.ua.get(t.url + '/session')).text() for _ in range(2)]
+
+        assert t.run(request()) == ['Counter: 1', 'Counter: 2']
+
     def test_redirects(self, t):
         async def request():
             from mojolicious import UserAgent
