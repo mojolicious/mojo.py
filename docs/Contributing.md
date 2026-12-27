@@ -85,6 +85,22 @@ From 1.0 onward all public APIs are covered by our [compatibility promise](FAQ.m
 existing applications need a deprecation period. New dependencies are only added when the standard library cannot do
 the job just as well, and they always have to be hidden behind Mojolicious APIs.
 
+## AI Assistance
+
+AI is a powerful tool, and you are welcome to use it to its full potential. But every contribution is submitted by a
+human, who is its author and takes full responsibility for it, no matter which tools were used. So please only send us
+work you are happy to put your name on.
+
+Before you send a pull request, you should have read every line of it, run the tests yourself, and fully understand what
+the code does and why. Questions in review are for you personally, and you should be able to answer them in your own
+words, without asking a tool for help. AI tools make mistakes, and finding them is your job. "The AI got that wrong" is
+not an excuse.
+
+Do not list AI tools as author or co-author of a commit. Some of them add a `Co-Authored-By` line on their own, so
+check your commit messages. Removing that line does not replace the review.
+
+Pull requests that do not meet these requirements will be closed.
+
 ## Code of Conduct
 
 Like the technical community as a whole, the Mojolicious team and community is made up of a mixture
