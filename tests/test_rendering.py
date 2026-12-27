@@ -302,9 +302,14 @@ class TestFiles:
         async def download(ctx):
             await ctx.send_file(ctx.home / 'files' / 'report.txt', download='Bericht über 2026.txt')
 
+        @app.get('/query')
+        async def query(ctx):
+            await ctx.send_file(ctx.req.query['name'], directory=ctx.home / 'files')
+
         with app.test_ua() as t:
             t.get_ok('/files/report.txt').status_is(200).body_is('Report').header_exists_not('Content-Disposition')
-            t.get_ok('/files/..%2Fsecret.txt').status_is(404)
+            t.get_ok('/query?name=report.txt').status_is(200).body_is('Report')
+            t.get_ok('/query?name=../secret.txt').status_is(404)
             t.get_ok('/files/missing.txt').status_is(404)
             t.get_ok('/files/report%00.txt').status_is(404)
             t.get_ok('/download').status_is(200).body_is('Report')

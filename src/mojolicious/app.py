@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable
 from functools import partial, wraps
@@ -23,6 +24,7 @@ from mojolicious.router import PlaceholderType, Route, Router
 from mojolicious.router.route import RouteArg
 from mojolicious.session import Session
 from mojolicious.static import Static
+from mojolicious.util import HTTPError
 from mojolicious.validator import Validator
 
 if TYPE_CHECKING:
@@ -31,6 +33,8 @@ if TYPE_CHECKING:
     from mojolicious.user_agent.test import TestUserAgent
 
 type Helper = Callable[..., Any]
+
+_DOT_SEGMENTS_RE = re.compile(r'(?:^|/)\.\.?(?:/|$)')
 
 
 class App:
@@ -146,6 +150,9 @@ class App:
 
     async def handle_request(self, ctx: Context) -> None:
         """Handle a new request, used by the ASGI adapter."""
+        # Could be used to bypass access checks
+        if _DOT_SEGMENTS_RE.search(ctx.req.path) is not None:
+            raise HTTPError(400, 'Invalid path')
         if await self.hooks.run_hook('dispatch:before', ctx) is True:
             return
         if not ctx.is_websocket and await self.static.dispatch(ctx):

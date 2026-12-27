@@ -64,7 +64,7 @@ class Node:
 
 
 class TextNode(Node):
-    """Text, `raw` text is not escaped (content of `script` and `style` elements)."""
+    """Text, `raw` text is not escaped (like the content of `script` and `style` elements)."""
 
     __slots__ = ('raw', 'value')
 

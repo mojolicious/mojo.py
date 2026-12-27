@@ -139,7 +139,7 @@ class Route:
         return self
 
     def render(self, values: dict[str, Any] | None = None) -> str:
-        """Render the route into a path with placeholder values."""
+        """Render the route into an escaped path with placeholder values."""
         values = values or {}
         branch = self.branch()
         parts = [route.pattern.render(values, is_endpoint=route.is_endpoint) for route in branch[:-1]]

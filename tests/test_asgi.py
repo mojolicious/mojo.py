@@ -184,6 +184,35 @@ class TestASGI:
         sent = asgi(app, http_scope('/app/blog/post/1', root_path='/app'), [{'type': 'http.request'}])
         assert sent[1]['body'] == b'/post/1 /app/blog/post/2'
 
+    def test_escaped_root_path(self):
+        app = App()
+
+        @app.get('/foo')
+        async def foo(ctx):
+            await ctx.render(text=f'{ctx.url_for("foo")} {ctx.url_for("/b?c=d")}')
+
+        sent = asgi(app, http_scope('/a b/foo', root_path='/a b'), [{'type': 'http.request'}])
+        assert sent[1]['body'] == b'/a%20b/foo /a%20b/b?c=d'
+
+    @pytest.mark.parametrize('path', ['/foo/../admin', '/foo/..', '/./foo', '/blog/../admin'])
+    def test_dot_segments(self, path):
+        seen: list[str] = []
+        blog, app = App(mode='production'), App(mode='production')
+        for current in (blog, app):
+            current.any('/*path', lambda ctx: ctx.render(text='Reached'))
+            current.hook('dispatch:before')(lambda ctx: seen.append(ctx.req.path))
+        app.plugin(mount, app=blog, path='/blog')
+
+        sent = asgi(app, http_scope(path), [{'type': 'http.request'}])
+        assert sent[0]['status'] == 400
+        extensions = {'websocket.http.response': {}}
+        scope = http_scope(path, type='websocket', extensions=extensions)
+        assert asgi(app, scope, [{'type': 'websocket.connect'}])[0]['status'] == 400
+        assert seen == []
+
+        sent = asgi(app, http_scope('/foo/.../.bar..'), [{'type': 'http.request'}])
+        assert sent[1]['body'] == b'Reached'
+
     def test_exception_after_response(self, caplog):
         app = App()
 

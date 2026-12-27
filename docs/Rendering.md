@@ -464,7 +464,7 @@ async def login(ctx):
 ```
 
 Form elements generated with tag helpers automatically remember their previous values and add the class
-`field-with-error` for fields that failed validation to make styling with CSS easier.
+`field-with-error` for fields that failed validation, and their labels, to make styling with CSS easier.
 
 | Check | Description |
 |---|---|

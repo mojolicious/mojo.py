@@ -25,7 +25,7 @@ class Plan:
     stops: list[bool] = field(default_factory=list[bool])
 
     def render(self, values: dict[str, Any] | None = None) -> tuple[str, bool]:
-        """Render the path of the planned route, returns the path and whether it is a WebSocket route."""
+        """Render the path of the planned route, returns the escaped path and whether it is a WebSocket route."""
         if self.endpoint is None:
             return '', False
         merged: dict[str, Any] = {}

@@ -13,7 +13,7 @@ from mojolicious.logger import RequestLogger
 from mojolicious.params import Params
 from mojolicious.renderer import UNSET, RenderOptions
 from mojolicious.sse import SSEEvent, build_event
-from mojolicious.util import HTTPError, Markup, content_disposition, maybe_await
+from mojolicious.util import HTTPError, Markup, content_disposition, escape_path, maybe_await
 
 if TYPE_CHECKING:
     from mojolicious.app import App
@@ -150,11 +150,12 @@ class Context:
         # Custom helpers are unknown to type checkers, so any attribute may exist
         def __getattr__(self, name: str) -> Any: ...
 
-    async def accept(self, *, json: bool = False, protocol: str | None = None) -> 'WebSocket':
+    async def accept(self, *, json: bool = False, protocols: list[str] | None = None) -> 'WebSocket':
         """Accept a WebSocket handshake, the returned connection can be used as an async iterator over messages.
 
-        With `json` all messages are encoded and decoded automatically, and `protocol` selects one of the subprotocols
-        the client requested. Handshakes that have not been accepted when the action returns are denied.
+        With `json` all messages are encoded and decoded automatically. The first of the `protocols` that has also been
+        requested by the client is selected, and available as `ws.protocol`. Handshakes that have not been accepted when
+        the action returns are denied.
 
         >>> @app.websocket('/echo')
         ... async def echo(ctx):
@@ -165,6 +166,8 @@ class Context:
         if self._ws is None:
             if (upgrade := self.res.upgrade) is None:
                 raise RuntimeError('Request is not a WebSocket handshake')
+            requested = [name.strip() for name in (self.req.get('Sec-WebSocket-Protocol') or '').split(',')]
+            protocol = next((name for name in protocols or [] if name in requested), None)
             self._ws = await upgrade(json, protocol)
         return self._ws
 
@@ -428,7 +431,7 @@ class Context:
             if self.plan is None:
                 raise LookupError('No current route to generate URL for')
             path, websocket = self.plan.render(values)
-            return self._url_for_path(_escape_path(path), websocket, absolute, fragment, query)
+            return self._url_for_path(path, websocket, absolute, fragment, query)
         if _is_absolute(target):
             return target
         if target.startswith('/'):
@@ -436,7 +439,7 @@ class Context:
 
         if (route := self.app.router.lookup(target)) is None:
             raise LookupError(f'No route "{target}" to generate URL for')
-        return self._url_for_path(_escape_path(route.render(values)), route.has_websocket(), absolute, fragment, query)
+        return self._url_for_path(route.render(values), route.has_websocket(), absolute, fragment, query)
 
     def url_for_asset(self, path: str, *, absolute: bool = False) -> str:
         """Generate a URL for a static asset with a checksum in its name."""
@@ -541,7 +544,7 @@ class Context:
         fragment: str | None,
         query: Mapping[str, Any] | Params | None,
     ) -> str:
-        path = self.req.base_path + (path or '/')
+        path = escape_path(self.req.base_path, slash=True) + (path or '/')
         if query:
             path += '?' + (str(query) if isinstance(query, Params) else urlencode(query, doseq=True))
         if fragment is not None:
@@ -579,11 +582,6 @@ async def _drain(queue: asyncio.Queue[bytes | None]) -> AsyncIterator[bytes]:
         # Resumed only after the server has sent the chunk
         queue.task_done()
     queue.task_done()
-
-
-def _escape_path(path: str) -> str:
-    # Placeholder values are text, characters like "?", "#" or "%" must not change the meaning of the URL
-    return quote(path, safe="/!$&'()*+,;=:@")
 
 
 def _escape_target(target: str) -> str:

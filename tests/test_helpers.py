@@ -121,6 +121,15 @@ class TestTagHelpers:
             '<meta name="description" content="Mojo">',
         ]
 
+    def test_label_for_field_with_error(self):
+        ctx = App().new_mock_context()
+
+        async def label():
+            (await ctx.validation()).required('name')
+            return await ctx.tags.label_for('name', 'Name', class_='big')
+
+        assert asyncio.run(label()) == '<label class="big field-with-error" for="name">Name</label>'
+
     def test_more_tag_helpers(self):
         app = App(home=HOME)
         app.static.warmup()

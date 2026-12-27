@@ -348,7 +348,7 @@ async def websocket_exception(ctx: 'Context', error: BaseException) -> bool:
     if (ws := ctx.ws) is not None:
         await ws.close(1011)
     elif not ctx.res.is_sent:
-        await ctx.res.status(500).send()
+        await ctx.res.status(_error_status(error)).send()
     return False
 
 

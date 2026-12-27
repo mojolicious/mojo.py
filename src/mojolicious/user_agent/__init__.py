@@ -6,11 +6,12 @@ import http.cookiejar
 import json as _json
 import re
 import ssl
+import urllib.request
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, TypedDict, Unpack, overload
+from typing import Any, BinaryIO, Literal, TypedDict, Unpack, overload, override
 
 import httpx2
 import wsproto.events
@@ -125,9 +126,9 @@ class UserAgent:
             transport=transport,
             verify=verify,
         )
-        if not cookies:
-            # An empty allow-list means nothing is stored or sent (like "cookieJar = null" in mojo.js)
-            self._client.cookies.jar.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+        jar = self._client.cookies.jar
+        # An empty allow-list means nothing is stored or sent (like "cookieJar = null" in mojo.js)
+        jar.set_policy(_CookiePolicy(jar) if cookies else http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
         if client_debug():
             debug_client(self._client)
 
@@ -214,9 +215,7 @@ class UserAgent:
         )  # fmt: skip
         await self.hooks.run_hook('request', self, options)
 
-        request_headers = {'User-Agent': self.name, **options.headers}
-        if options.auth is not None:
-            request_headers['Authorization'] = 'Basic ' + base64.b64encode(options.auth.encode()).decode()
+        request_headers = self._headers(options)
         content: bytes | AsyncIterable[bytes] | None = options.body
         data: dict[str, Any] | None = None
         files_data: dict[str, tuple[str, bytes | BinaryIO] | tuple[str, bytes | BinaryIO, str]] | None = None
@@ -230,6 +229,8 @@ class UserAgent:
                 content = yaml_dump(options.yaml).encode()
                 request_headers.setdefault('Content-Type', 'text/yaml')
             elif options.files is not None:
+                # Generated together with the boundary
+                request_headers.pop('Content-Type', None)
                 data = _form_data(options.form)
                 files_data = {name: await _file(upload, handles) for name, upload in options.files.items()}
             elif options.form is not None:
@@ -295,9 +296,7 @@ class UserAgent:
         )
         await self.hooks.run_hook('websocket', self, options)
 
-        request_headers = {'User-Agent': self.name, **options.headers}
-        if options.auth is not None:
-            request_headers['Authorization'] = 'Basic ' + base64.b64encode(options.auth.encode()).decode()
+        request_headers = self._headers(options)
         # Only the scheme, like Perl's Mojo::UserAgent::Transactor
         ws_url = re.sub(r'^ws(s?)://', r'http\1://', options.url, flags=re.IGNORECASE)
         try:
@@ -314,6 +313,13 @@ class UserAgent:
             raise UserAgentError(str(error)) from error
         except WebSocketUpgradeError as error:
             raise UserAgentError(f'WebSocket handshake failed with status {error.response.status_code}') from error
+
+    def _headers(self, options: RequestOptions | WebSocketOptions) -> httpx2.Headers:
+        headers = httpx2.Headers(options.headers)
+        headers.setdefault('User-Agent', self.name)
+        if options.auth is not None:
+            headers.setdefault('Authorization', 'Basic ' + base64.b64encode(options.auth.encode()).decode())
+        return headers
 
 
 class _ClientWebSocket(WebSocket):
@@ -351,6 +357,32 @@ class _ClientWebSocket(WebSocket):
             await self._session.send_bytes(message['bytes'])
         else:
             await self._session.send_text(message['text'])
+
+
+class _CookiePolicy(http.cookiejar.DefaultCookiePolicy):
+    """Cookie policy that only allows secure cookies to be set and replaced with HTTPS (RFC 6265bis, section 5.7)."""
+
+    def __init__(self, jar: http.cookiejar.CookieJar) -> None:
+        super().__init__()
+        self._jar = jar
+
+    @override
+    def set_ok(self, cookie: http.cookiejar.Cookie, request: urllib.request.Request) -> bool:
+        if not super().set_ok(cookie, request):
+            return False
+        if request.type in ('https', 'wss'):
+            return True
+        return not cookie.secure and not any(_is_shadowing(cookie, old) for old in self._jar if old.secure)
+
+
+def _is_shadowing(cookie: http.cookiejar.Cookie, old: http.cookiejar.Cookie) -> bool:
+    if cookie.name != old.name or old.is_expired():
+        return False
+    # Subdomains too, because they would receive both cookies
+    domain, old_domain = '.' + cookie.domain.lstrip('.'), '.' + old.domain.lstrip('.')
+    if not domain.endswith(old_domain) and not old_domain.endswith(domain):
+        return False
+    return cookie.path == old.path or cookie.path.startswith(old.path.rstrip('/') + '/')
 
 
 def _redirect(

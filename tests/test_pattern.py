@@ -1,7 +1,7 @@
 """Route patterns."""
 
 import re
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -126,7 +126,14 @@ def test_capture_groups():
 def test_unusual_values(value: str):
     pattern = Pattern('/:test')
     assert pattern.match(f'/{value}', is_endpoint=False) == {'test': value}
-    assert pattern.render({'test': value}, is_endpoint=False) == f'/{value}'
+    assert pattern.render({'test': value}, is_endpoint=False) == '/' + quote(value)
+
+
+def test_escaping():
+    pattern = Pattern('/a b/<one>/<#two>/<*three>', constraints={'ext': r'.+'})
+    values = {'one': '../admin', 'two': 'a/b', 'three': 'c/d?', 'ext': 'x/y'}
+    assert pattern.render(values, is_endpoint=True) == '/a%20b/..%2Fadmin/a%2Fb/c/d%3F.x%2Fy'
+    assert Pattern('/<one>', defaults={'one': 'a/b'}).render({'ext': 'txt'}, is_endpoint=True) == '/a%2Fb.txt'
 
 
 def test_extension_detection():
@@ -234,6 +241,25 @@ def test_successive_placeholders():
     assert Pattern('/<a>-<b><#c>').match('/1-2-34', is_endpoint=False) == result
     assert Pattern('/<a>-<b><c>', constraints={'c': r'\d+'}).match('/1-2-34', is_endpoint=False) == result
 
+    # Successive placeholders followed by another kind
+    pattern = Pattern('/<a>-<b>-<c:num>', types={'num': r'[0-9]+'})
+    assert pattern.match('/1-2-3-4', is_endpoint=True) == {'a': '1-2', 'b': '3', 'c': '4'}
+    assert pattern.match('/1-2-3-x', is_endpoint=True) is None
+    pattern = Pattern('/<a>-<b><#c>x/<d>')
+    assert pattern.match('/1-2.3x/4', is_endpoint=True) == {'a': '1', 'b': '2', 'c': '.3', 'd': '4'}
+    pattern = Pattern('/<a>-<b>-<*c>/end')
+    assert pattern.match('/1-2-3/4-5/end', is_endpoint=True) == {'a': '1', 'b': '2', 'c': '3/4-5'}
+    pattern = Pattern('/<a>-<b><#c>', constraints={'ext': ['html']})
+    assert pattern.match('/1-23.html', is_endpoint=True) == {'a': '1', 'b': '2', 'c': '3', 'ext': 'html'}
+    pattern = Pattern('/<a>-<b><#c>.<d>', constraints={'ext': ['html']})
+    result = {'a': '1', 'b': '2', 'c': '3', 'd': '4', 'ext': 'html'}
+    assert pattern.match('/1-23.4.html', is_endpoint=True) == result
+    # Used to take several minutes
+    pattern = Pattern('/<a>-<b>-<c>-<#d>x')
+    assert pattern.match('/' + '-' * 1000 + '/x', is_endpoint=True) is None
+    pattern = Pattern('/<a>-<b>-<c>-<d:num>', types={'num': r'[0-9]+'})
+    assert pattern.match('/' + 'a-' * 1000 + '!', is_endpoint=True) is None
+
     # Optional placeholder
     pattern = Pattern('/<a>-<b>-edit', defaults={'b': 'test'})
     assert pattern.match('/1-2-edit', is_endpoint=False) == {'a': '1', 'b': '2'}
@@ -246,7 +272,7 @@ def test_unicode():
     result = pattern.match('/i♥mojolicious', is_endpoint=False)
     assert result is not None
     assert result == {'one': 'i', 'two': 'mojolicious'}
-    assert pattern.render(result, is_endpoint=True) == '/i♥mojolicious'
+    assert pattern.render(result, is_endpoint=True) == '/i%E2%99%A5mojolicious'
 
 
 def test_placeholder_types():

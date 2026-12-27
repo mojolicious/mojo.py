@@ -1,7 +1,6 @@
 """Static file server."""
 
 import asyncio
-import posixpath
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
     from mojolicious.context import Context
 
 _RANGE_RE = re.compile(r'^bytes=(?:(\d+)-(\d*)|-(\d+))')
+_NOT_CANONICAL_RE = re.compile(r'(?:^|/)\.{0,3}(?:/|$)|\\')
 _ASSET_RE = re.compile(r'^([^.]+)\.([^.]+)\.(.+)$')
 
 
@@ -42,12 +42,10 @@ class Static:
         if req.method not in ('GET', 'HEAD') or not req.path.startswith(self.prefix + '/'):
             return False
 
-        # Empty segments are dropped, so "/static//etc/passwd" cannot become an absolute path
-        relative = '/'.join(part for part in req.path.removeprefix(self.prefix + '/').split('/') if part)
-        # Only canonical paths are allowed, URLs always use forward slashes, even on Windows, where drive letters like
-        # "C:" would also replace the public directory when joined
-        normalized = posixpath.normpath(relative)
-        if relative != normalized or normalized.startswith('..') or '\\' in relative or PurePath(relative).anchor:
+        # Only canonical paths are served, so access checks can rely on the path they have seen, and drive letters like
+        # "C:" would replace the public directory on Windows
+        relative = req.path.removeprefix(self.prefix + '/')
+        if _NOT_CANONICAL_RE.search(relative) is not None or PurePath(relative).anchor:
             return False
 
         for directory in self.public_paths:
@@ -86,7 +84,8 @@ class Static:
         if last_modified is not None and (if_modified_since := req.get('If-Modified-Since')) is not None:
             try:
                 since = parsedate_to_datetime(if_modified_since)
-            except (TypeError, ValueError):
+            # Python 3.12 does not turn an "OverflowError" into a "ValueError"
+            except (OverflowError, TypeError, ValueError):
                 return False
             # Dates without a time zone ("-0000") are GMT, like in Perl's Mojo::Date
             if since.tzinfo is None:

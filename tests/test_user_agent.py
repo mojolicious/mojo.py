@@ -238,6 +238,38 @@ class TestUserAgent:
             assert t.run(login_and_check(True)) == 'sri'
             assert t.run(login_and_check(False)) == 'anonymous'
 
+    def test_custom_headers(self):
+        app = App()
+
+        @app.any('/headers')
+        async def headers(ctx):
+            names = ['Authorization', 'Content-Type', 'User-Agent']
+            await ctx.render(json=[ctx.req.headers.get_all(name) for name in names])
+
+        @app.post('/upload')
+        async def upload(ctx):
+            upload = await ctx.req.upload('file')
+            await ctx.render(text=(await upload.read()).decode())
+
+        @app.websocket('/ws')
+        async def ws(ctx):
+            ws = await ctx.accept()
+            await ws.send(' '.join(ctx.req.headers.get_all('User-Agent')))
+
+        with app.test_ua() as t:
+
+            async def requests() -> list[Any]:
+                async with UserAgent(base_url=t.url) as ua:
+                    custom = {'authorization': 'Bearer test', 'content-type': 'text/test', 'user-agent': 'Test'}
+                    res = await ua.post('/headers', headers=custom, json={}, auth='sri:pass')
+                    file = await ua.post(
+                        '/upload', headers={'content-type': 'multipart/form-data'}, files={'file': ('a.txt', b'Works')}
+                    )
+                    async with ua.websocket('/ws', headers={'user-agent': 'Test'}) as ws:
+                        return [await res.json(), await file.text(), await ws.receive()]
+
+            assert t.run(requests()) == [[['Bearer test'], ['text/test'], ['Test']], 'Works', 'Test']
+
     def test_method_shortcuts(self):
         app = App()
 

@@ -283,9 +283,9 @@ Upgrade: websocket
 Sec-WebSocket-Accept: SWsp5N2iNxPbHlcOTIw8ERvyVPY=
 ```
 
-Handshakes are denied if the action does not accept them, and `ctx.accept(protocol='chat')` selects one of the
-subprotocols the client requested. Iteration ends once the connection has been closed, and the close code and reason
-are available afterwards.
+Handshakes are denied if the action does not accept them, and `ctx.accept(protocols=['v2.chat', 'v1.chat'])` selects
+the first subprotocol that has also been requested by the client, which is then available as `ws.protocol`. Iteration
+ends once the connection has been closed, and the close code and reason are available afterwards.
 
 ```python
 @app.websocket('/reverse')
@@ -315,7 +315,12 @@ Decorated routes are named after their function automatically, all other routes 
 path, like `foo_bar` for `/foo/bar`. The name `current` is reserved for the current route.
 
 Paths can contain any Unicode characters, and generated URLs are escaped automatically, so placeholder values with
-characters like `?`, `#`, or `%` are safe to use.
+characters like `?`, `#`, or `%` are safe to use. Slashes are escaped too, except in the values of wildcard placeholders.
+
+```python
+# "/user/jan%2Fmarcus"
+url = ctx.url_for('show_user', id='jan/marcus')
+```
 
 To check or get the name of the current route you can use the `current_route()` helper, which is very useful in code
 shared by multiple routes.

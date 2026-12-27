@@ -5,12 +5,15 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any
 
+from mojolicious.util import escape_path
+
 type PlaceholderType = str | re.Pattern[str] | list[str]
 
 
-# Successive standard placeholders followed by a slash, a dot or the end of the pattern
-_SUCCESSIVE_RE = re.compile(r'((?:\(\?P<p\d+>\[\^/\.\]\+\)\??(?:[^\\/()\[?]|\\[^.])*){2,})(?=/|\\\.|\)|$)')
-_STANDARD_RE = re.compile(r'^\(\?P<p\d+>\[\^/\.\]\+\)(\??)')
+_STANDARD = r'\(\?P<p\d+>\[\^/\.\]\+\)'
+_STANDARD_RE = re.compile(rf'^{_STANDARD}(\??)')
+# Successive standard placeholders
+_SUCCESSIVE = rf'(?:{_STANDARD}\??(?:[^\\/()\[?]|\\[^.])*){{2,}}'
 
 
 class _Op(Enum):
@@ -95,7 +98,8 @@ class Pattern:
         return self
 
     def render(self, values: dict[str, Any], *, is_endpoint: bool) -> str:
-        """Render the pattern into a path with placeholder values."""
+        """Render the pattern into an escaped path with placeholder values, only wildcard placeholders can contain
+        slashes."""
         optional = values.get('ext') is None
         parts: list[str] = []
         for token in self._ast:
@@ -103,7 +107,7 @@ class Pattern:
                 if not optional:
                     parts.insert(0, '/')
             elif token.op is _Op.TEXT:
-                parts.insert(0, token.value)
+                parts.insert(0, escape_path(token.value))
                 optional = False
             else:
                 has_default = token.value in self.defaults
@@ -112,10 +116,11 @@ class Pattern:
                 if not has_default or default != value:
                     optional = False
                 if not optional:
-                    parts.insert(0, '' if value is None else str(value))
+                    text = '' if value is None else str(value)
+                    parts.insert(0, escape_path(text, slash=token.op is _Op.WILDCARD))
 
         path = ''.join(parts)
-        return f'{path}.{values["ext"]}' if is_endpoint and values.get('ext') is not None else path
+        return f'{path}.{escape_path(str(values["ext"]))}' if is_endpoint and values.get('ext') is not None else path
 
     def _compile(self, with_extension: bool) -> re.Pattern[str]:
         parts: list[str] = []
@@ -155,13 +160,15 @@ class Pattern:
 
             block = part + block
 
+        extension = ''
         if with_extension and (ext := self.constraints.get('ext')) is not None:
             self._groups['ext'] = 'ext'
             regex = rf'\.(?P<ext>{self._compile_type(ext)})'
-            parts.append(f'/?(?:{regex})?$' if 'ext' in self.defaults else f'/?{regex}$')
+            extension = f'/?(?:{regex})?$' if 'ext' in self.defaults else f'/?{regex}$'
 
-        self._source = ''.join(parts)
-        return re.compile(_SUCCESSIVE_RE.sub(_compile_successive, self._source), re.DOTALL)
+        source = ''.join(parts)
+        self._source = source + extension
+        return re.compile(self._optimize(source, extension) + extension, re.DOTALL)
 
     @staticmethod
     def _compile_type(value: PlaceholderType) -> str:
@@ -171,6 +178,26 @@ class Pattern:
         if isinstance(value, str):
             return value
         return '|'.join(re.escape(alternative) for alternative in sorted(value, reverse=True))
+
+    def _optimize(self, source: str, extension: str) -> str:
+        # Successive placeholders end at a slash, a dot, or the end of the pattern, but there can be placeholders of
+        # another kind in between
+        types = [*self.types.values(), *self.constraints.values()]
+        others = '|'.join(re.escape(regex) for regex in ['[^/]+', '.*', *map(self._compile_type, types)])
+        rest = rf'\(\?P<p\d+>(?:{others})\)(?:{_STANDARD}|\(\?P<p\d+>(?:{others})\)|[^\\/()\[]|\\.)*'
+
+        def replace(match: re.Match[str]) -> str:
+            successive, other, end = match.groups()
+            if not other:
+                return _compile_successive(successive)
+            if end != '/':
+                is_last = source[match.end() + len(other) :] in ('', ')?')
+                end = extension if extension and is_last else '(?![^/.])'
+            # Lookaheads must not capture anything
+            following = re.sub(r'\(\?P<(?:p\d+|ext)>', '(?:', other + end)
+            return _compile_successive(successive, f'(?={following})')
+
+        return re.sub(rf'({_SUCCESSIVE})(?=({rest})?(/|\\\.|\)|$))', replace, source)
 
     def _tokenize(self) -> None:
         in_name = False
@@ -211,13 +238,16 @@ class Pattern:
         ast.reverse()
 
 
-def _compile_successive(match: re.Match[str]) -> str:
+def _compile_successive(successive: str, following: str = '') -> str:
     # Successive standard placeholders can only end in one place, so backtracking would be a waste of time, and the end
     # of a placeholder is only searched for if everything after it can still match (like in Perl)
-    # shortcut: still quadratic, about 0.3s for a path with 8000 characters, limit the path length if that ever matters
+    # shortcut: still quadratic, up to 0.5s for a path with 8000 characters, limit the path length if that ever matters
+    parts = re.split(r'(?=\(\?P<)', successive)[1:]
+    parts[-1] += following
     regex = rest = ''
-    for num, part in enumerate(reversed(re.split(r'(?=\(\?P<)', match.group(1))[1:])):
+    for num, part in enumerate(reversed(parts)):
         regex = part + (f'(?={rest})' if num > 1 else '') + regex
         lazy = _STANDARD_RE.sub(lambda standard: '[^/.]*?' if standard.group(1) else '[^/.]+?', part)
         rest = f'(?>{lazy}){rest}'
-    return f'(?>{regex})'
+    # Most hostile paths cannot match at all
+    return f'(?={rest})(?>{regex})'

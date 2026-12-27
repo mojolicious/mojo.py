@@ -157,7 +157,7 @@ async def label_for(
     ctx: 'Context', name: str, content: Content = None, /, caller: Callable[[], Any] | None = None, **attrs: Any
 ) -> Markup:
     """Generate a `label` tag for a field."""
-    return _tag('label', await _content(caller or content), {**attrs, 'for': name})
+    return await _with_error(ctx, name, 'label', await _content(caller or content), {**attrs, 'for': name})
 
 
 async def link_to(

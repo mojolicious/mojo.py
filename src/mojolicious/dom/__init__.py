@@ -16,7 +16,7 @@ from mojolicious.dom.nodes import (
     RootNode,
     TextNode,
 )
-from mojolicious.dom.parser import RAW, parse
+from mojolicious.dom.parser import CODE, parse
 from mojolicious.util import Markup
 
 type Content = str | DOM
@@ -252,7 +252,7 @@ class DOM:
             node = stack.pop()
             if isinstance(node, TextNode | CDATANode):
                 buffer.append(node.value)
-            elif recursive and isinstance(node, ElementNode) and (self.xml or node.tag not in RAW):
+            elif recursive and isinstance(node, ElementNode) and (self.xml or node.tag not in CODE):
                 stack.extend(reversed(node.children))
         return ''.join(buffer)
 
@@ -429,6 +429,6 @@ def _innermost(node: ParentNode) -> ParentNode:
 
 def _unraw(node: Node, parent: ParentNode) -> Node:
     # Raw text is only allowed in "script" and "style" elements
-    if isinstance(node, TextNode) and node.raw and not (isinstance(parent, ElementNode) and parent.tag in RAW):
+    if isinstance(node, TextNode) and node.raw and not (isinstance(parent, ElementNode) and parent.tag in CODE):
         node.raw = False
     return node

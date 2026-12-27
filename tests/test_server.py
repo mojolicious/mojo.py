@@ -140,6 +140,43 @@ class TestServer:
         assert f'Web application available at https://127.0.0.1:{https}/' in err
         assert not os.path.exists(sock)
 
+    def test_secure_cookies(self, tmp_path: Path):
+        http, https = free_port(), free_port()
+        extra = """
+@app.get('/set/:value')
+async def set_cookie(ctx):
+    secure = ctx.req.query.get('secure') == '1'
+    ctx.res.set_cookie(ctx.req.query['name'], ctx.stash['value'], path=ctx.req.query.get('path', '/'), secure=secure)
+    await ctx.render(text='ok')
+
+@app.get('/get/cookies')
+async def get_cookies(ctx):
+    await ctx.render(json=dict(ctx.req.cookies))
+"""
+        process = start(
+            tmp_path, '-l', f'http://127.0.0.1:{http}',
+            '-l', f'https://127.0.0.1:{https}?cert={CERT_DIR / "server.crt"}&key={CERT_DIR / "server.key"}',
+            extra=extra,
+        )  # fmt: skip
+        try:
+            wait_for(lambda: port_open(http) and port_open(https), 'server')
+
+            async def requests() -> dict[str, str]:
+                async with UserAgent(ca=str(CERT_DIR / 'ca.crt')) as ua:
+                    secure, insecure = f'https://127.0.0.1:{https}', f'http://127.0.0.1:{http}'
+                    await ua.get(f'{secure}/set/1?name=a&secure=1')
+                    await ua.get(f'{secure}/set/1?name=b')
+                    # Secure cookies can only be set and replaced with HTTPS
+                    await ua.get(f'{insecure}/set/2?name=a')
+                    await ua.get(f'{insecure}/set/2?name=a&path=/get')
+                    await ua.get(f'{insecure}/set/2?name=b')
+                    await ua.get(f'{insecure}/set/2?name=c&secure=1')
+                    return await (await ua.get(f'{secure}/get/cookies')).json()
+
+            assert asyncio.run(requests()) == {'a': '1', 'b': '2'}
+        finally:
+            stop(process)
+
     def test_client_debug_tls_and_unix_socket(self, tmp_path: Path, socket_dir: str, monkeypatch, capsys):
         monkeypatch.setenv('MOJO_CLIENT_DEBUG', '1')
         https = free_port()

@@ -265,8 +265,8 @@ async def events(ctx):
 
 @app.websocket('/protocols')
 async def protocols(ctx):
-    ws = await ctx.accept(protocol='bar')
-    await ws.send(ws.protocol)
+    ws = await ctx.accept(protocols=['baz', 'bar', 'foo'])
+    await ws.send(str(ws.protocol))
     await ws.close(4000)
 
 
@@ -507,6 +507,8 @@ class TestRealTime:
 
     def test_websocket_protocols(self, t):
         t.websocket_ok('/protocols', protocols=['foo', 'bar']).message_ok().message_is('bar').closed_ok(4000)
+        t.websocket_ok('/protocols', protocols=['yada']).message_ok().message_is('None').closed_ok(4000)
+        t.websocket_ok('/protocols').message_ok().message_is('None').closed_ok(4000)
 
     def test_websocket_exception(self, t, caplog):
         t.websocket_ok('/ws-boom').send_ok('hi').closed_ok(1011)

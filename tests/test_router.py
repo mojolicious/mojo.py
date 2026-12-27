@@ -127,6 +127,14 @@ class TestRouter:
             url = app.new_mock_context().url_for('heart', name='a?b#c 50%')
             t.get_ok(url).status_is(200).body_is(f'a?b#c 50% {url}')
 
+    def test_url_for_escapes_slashes(self):
+        app = App()
+        app.get('/user/:name').name('user')
+        app.get('/files/*path').name('files')
+        ctx = app.new_mock_context()
+        assert ctx.url_for('user', name='../admin') == '/user/..%2Fadmin'
+        assert ctx.url_for('files', path='a b/c') == '/files/a%20b/c'
+
     def test_agent_condition(self, t):
         t.get_ok('/firefox', headers={'User-Agent': 'Mozilla/5.0 Firefox/150.0'}).body_is('Firefox')
         t.get_ok('/firefox', headers={'User-Agent': 'curl/9.0'}).status_is(404)

@@ -48,7 +48,10 @@ _SCRIPT_NESTED_CLOSE_RE = re.compile(r'</script(?=[\s/>])', re.DOTALL | re.IGNOR
 _SCRIPT_OPEN_RE = re.compile(r'<script(?=[\s/>])', re.DOTALL | re.IGNORECASE)
 
 # HTML elements that only contain raw text
-RAW = frozenset(['script', 'style'])
+RAW = frozenset(['iframe', 'noembed', 'noframes', 'script', 'style', 'xmp'])
+
+# HTML elements with raw text that is not human-readable
+CODE = frozenset(['script', 'style'])
 
 # HTML elements that only contain raw text and entities
 RCDATA = frozenset(['title', 'textarea'])

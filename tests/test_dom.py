@@ -375,6 +375,18 @@ class TestParserSecurity:
         html = '<math><annotation-xml encoding="text/html"><style><b>test</b></style></annotation-xml></math>'
         assert DOM(html).at('b') is None
 
+    @pytest.mark.parametrize('tag', ['iframe', 'noembed', 'noframes', 'xmp'])
+    def test_obsolete_raw_text_elements(self, tag):
+        html = f'<{tag}><b>1</b> & <!-- 2 </{tag}><i>3</i>'
+        dom = DOM(html)
+        assert dom.at('b') is None
+        assert dom.at(tag).text() == '<b>1</b> & <!-- 2 '
+        assert dom.text(recursive=True) == '<b>1</b> & <!-- 2 3'
+        assert str(dom) == html
+        dom.at(tag).strip()
+        assert str(dom) == '&lt;b&gt;1&lt;/b&gt; &amp; &lt;!-- 2 <i>3</i>'
+        assert DOM(f'<{tag}><b>1</b></{tag}>', xml=True).at('b').text() == '1'
+
     def test_raw_text_end_tags(self):
         dom = DOM('<style></style/><img src=x onerror=alert(1)></style>')
         assert dom.at('style').text() == ''

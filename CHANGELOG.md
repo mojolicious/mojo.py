@@ -3,6 +3,42 @@
 
 ## v0.0.6 (unreleased)
 
+### Features
+
+  * Added WebSocket subprotocol negotiation with `ctx.accept(protocols=['v2.chat', 'v1.chat'])`, the first one that has
+    also been requested by the client is selected.
+
+### Incompatible Changes
+
+  * Replaced the `protocol` argument of `ctx.accept()` with `protocols`, subprotocols that have not been requested by the
+    client are no longer sent.
+  * Slashes in placeholder values are now escaped by `ctx.url_for()`, except for wildcard placeholders. `Route.render()`
+    and `Pattern.render()` now return escaped paths.
+  * Requests with `.` and `..` path segments now get a `400` response.
+  * Static files are only served for canonical paths, and no longer for paths like `/static//app.css` and
+    `/static/app.css/`.
+  * `Authorization` headers now take precedence over the `auth` option of `UserAgent`.
+
+### Bug Fixes
+
+  * Fixed a security issue where placeholder values were not escaped, so user input like `../admin` could make
+    `ctx.url_for()` generate links to a different resource.
+  * Fixed a security issue where paths with `.` and `..` segments reached the application, so access checks could be
+    bypassed.
+  * Fixed a security issue in the static file server where paths that are not canonical, like
+    `/static//admin/secret.txt`, were served, so access checks could be bypassed.
+  * Fixed a security issue where long paths could block the server for a very long time, if multiple placeholders in a
+    route were followed by one with a type, or a relaxed or wildcard placeholder, like `/<a>-<b>-<c>-<d:num>`.
+  * Fixed `ctx.url_for()` not escaping the base path of mounted applications.
+  * Fixed exceptions like `HTTPError(403)` always denying WebSocket handshakes with a `500` response.
+  * Fixed `UserAgent` sending headers like `content-type` and `user-agent` twice, if they were not capitalized like the
+    defaults.
+  * Fixed `UserAgent` sending uploads without a boundary, if there was a custom `Content-Type` header.
+  * Fixed unencrypted responses being able to set and replace secure cookies of `UserAgent`.
+  * Fixed the content of `<iframe>`, `<noembed>`, `<noframes>` and `<xmp>` elements not being parsed as text.
+  * Fixed `tags.label_for()` not adding the class `field-with-error` to labels of fields that failed validation.
+  * Fixed `If-Modified-Since` headers with very large numbers resulting in a `500` response with Python 3.12.
+
 ## v0.0.5 (2026-12-25)
 
 ### Features

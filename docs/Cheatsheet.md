@@ -95,7 +95,7 @@ ctx.ua
 ctx.ws
 
 ctx.accepts(['html', 'json'])
-ws = await ctx.accept(json=False, protocol=None)
+ws = await ctx.accept(json=False, protocols=None)
 await ctx.content_for('head', '<meta>')
 await ctx.params(not_empty=False)
 await ctx.redirect_to('route_name', status=302, **values)

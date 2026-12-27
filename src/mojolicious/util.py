@@ -49,6 +49,13 @@ def content_disposition(filename: str) -> str:
     return value
 
 
+def escape_path(value: str, *, slash: bool = False) -> str:
+    """Escape text for use in a URL path, so characters like "?", "#" or "%" cannot change the meaning of the URL.
+    Slashes are only preserved with `slash`."""
+    # These are also allowed in path segments (RFC 3986, section 3.3)
+    return quote(value, safe="!$&'()*+,;=:@" + ('/' if slash else ''))
+
+
 def header_params(value: str) -> tuple[dict[str, str], str]:
     """Parse `key=value` parameters from the start of a header value, returns the parameters and the remainder."""
     params: dict[str, str] = {}

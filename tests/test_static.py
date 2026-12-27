@@ -53,7 +53,12 @@ class TestStatic:
         assert self.dispatch(app, '/static///etc/hosts') == (False, None)
         # Drive letters would replace the public directory on Windows
         assert self.dispatch(app, '/static/C:/Windows/win.ini') == (False, None)
-        assert self.dispatch(app, '/static//hello.txt') == (True, 200)
+        # Only canonical paths are served
+        assert self.dispatch(app, '/static//hello.txt') == (False, None)
+        assert self.dispatch(app, '/static/hello.txt/') == (False, None)
+        assert self.dispatch(app, '/static/assets//app.development.js') == (False, None)
+        assert self.dispatch(app, '/static/assets/./app.development.js') == (False, None)
+        assert self.dispatch(app, '/static/assets/app.development.js') == (True, 200)
         assert self.dispatch(app, '/static/assets') == (False, None)
         assert self.dispatch(app, '/static/') == (False, None)
         assert self.dispatch(app, '/static/hello.txt', method='POST') == (False, None)
@@ -70,6 +75,8 @@ class TestStatic:
         t.get_ok('/static/hello.txt', headers={'If-Modified-Since': modified}).status_is(304)
         t.get_ok('/static/hello.txt', headers={'If-Modified-Since': 'Thu, 01 Jan 1970 00:00:00 GMT'}).status_is(200)
         t.get_ok('/static/hello.txt', headers={'If-Modified-Since': 'invalid'}).status_is(200)
+        headers = {'If-Modified-Since': f'Sun, 06 Nov {"9" * 20} 08:49:37 GMT'}
+        t.get_ok('/static/hello.txt', headers=headers).status_is(200)
         # Dates without a time zone are GMT
         t.get_ok('/static/hello.txt', headers={'If-Modified-Since': 'Sun, 06 Nov 2094 08:49:37 -0000'}).status_is(304)
         t.get_ok('/static/hello.txt', headers={'If-Modified-Since': 'Thu, 01 Jan 1970 00:00:00 -0000'}).status_is(200)
