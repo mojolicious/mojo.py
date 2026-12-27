@@ -31,8 +31,10 @@ class Mount:
         return self.host.search(host) is not None
 
     def scope(self, scope: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
-        """Scope for the mounted application, the prefix is added to the root path (the path always includes the
-        root path in ASGI)."""
+        """Build the scope for the mounted application.
+
+        The prefix is added to the root path (the path always includes the root path in ASGI).
+        """
         mounted = {**scope, 'root_path': scope.get('root_path', '') + self.prefix}
         # Like ASGI servers, every request gets a copy of the state from the lifespan startup
         if self.lifespan is not None and self.lifespan.state:
@@ -41,14 +43,14 @@ class Mount:
 
 
 def mount(parent: 'App', /, *, app: ASGIApp, path: str = '/', host: str | None = None) -> Mount:
-    """Mount any ASGI application under a path prefix, including other Mojolicious applications.
+    r"""Mount any ASGI application under a path prefix, including other Mojolicious applications.
 
     Mounted applications are started and stopped together with the parent, other ASGI applications with lifespan
     events. Mounted Mojolicious applications also use the `mode`, log level, `secrets` and `max_request_size` of the
     parent.
 
     >>> app.plugin(mount, app=blog, path='/blog')
-    >>> app.plugin(mount, app=fastapi_app, path='/api', host=r'^api\\.example\\.com$')
+    >>> app.plugin(mount, app=fastapi_app, path='/api', host=r'^api\.example\.com$')
     """
     from mojolicious.app import App
 

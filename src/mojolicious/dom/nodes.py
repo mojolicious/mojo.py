@@ -39,7 +39,7 @@ class Node:
             self.parent = None
 
     def root(self) -> 'Node':
-        """The root node of the tree."""
+        """Get the root node of the tree."""
         node: Node = self
         while node.parent is not None:
             node = node.parent

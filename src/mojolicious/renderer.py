@@ -28,22 +28,56 @@ _VIEW_RE = re.compile(r'^(.+)\.([^.]+?)(?:\+([^.]+))?\.([^.]+)$')
 
 @dataclass
 class RenderOptions:
-    """Options for a single render operation, also available as `view` in templates."""
+    """Options for a single render operation.
+
+    Also available as `view` in templates, and passed to `render:before` hooks.
+
+    >>> @app.hook('render:before')
+    ... async def pretty_json(ctx, options):
+    ...     options.pretty = True
+    """
 
     text: str | None = None
+    """Text to render."""
+
     json: Any = UNSET
+    """Data to render as JSON."""
+
     yaml: Any = UNSET
+    """Data to render as YAML."""
+
     data: bytes | None = None
+    """Bytes to render."""
+
     inline: str | None = None
+    """Inline template to render."""
+
     inline_layout: str | None = None
+    """Inline template to use as layout for an inline template."""
+
     view: str | None = None
+    """Name of the view, like `users/list`."""
+
     layout: str | None = None
+    """Name of the layout, like `default` for the view `layouts/default`."""
+
     format: str | None = None
+    """Format of the content, like `html`, also used for the `Content-Type` header."""
+
     variant: str | None = None
+    """Variant of the view, like `phone` for `list.html+phone.jinja`."""
+
     engine: str | None = None
+    """Name of the template engine."""
+
     status: int | None = None
+    """Status code of the response."""
+
     pretty: bool = False
+    """Indent JSON to make it easier to read."""
+
     view_path: Path | None = None
+    """File of the view, set by the renderer."""
 
 
 @dataclass(slots=True)
@@ -78,20 +112,62 @@ class Renderer:
     """
 
     auto_compress: bool = True
+    """Compress responses with `gzip` if the client supports it.
+
+    >>> app.renderer.auto_compress = False
+    """
+
     default_engine: str = 'jinja'
+    """Template engine for inline templates.
+
+    >>> app.renderer.default_engine = 'mako'
+    """
+
     default_format: str = 'html'
+    """Format to use if none has been requested.
+
+    >>> app.renderer.default_format = 'txt'
+    """
+
     engines: dict[str, Engine] = field(default_factory=dict[str, Engine])
+    """Registered template engines by name.
+
+    >>> jinja = app.renderer.engines['jinja']
+    """
+
     min_compress_size: int = 860
+    """Minimum size of responses that get compressed in bytes.
+
+    >>> app.renderer.min_compress_size = 1024
+    """
+
     view_paths: list[Path] = field(default_factory=lambda: [Path(__file__).parent / 'resources' / 'views'])
+    """Directories to look for views in, the first one has the highest precedence.
+
+    >>> app.renderer.view_paths.insert(0, app.home / 'themes' / 'blue' / 'views')
+    """
+
     _index: dict[str, list[ViewSuggestion]] | None = field(default=None, init=False, repr=False)
 
     def add_engine(self, name: str, engine: Engine) -> 'Renderer':
-        """Register a template engine."""
+        """Register a template engine, the name is also the file extension of its views.
+
+        >>> class UpperEngine:
+        ...     async def render(self, ctx, options):
+        ...         source = options.inline if options.inline is not None else options.view_path.read_text()
+        ...         return source.upper()
+        >>> app.renderer.add_engine('upper', UpperEngine())
+        """
         self.engines[name] = engine
         return self
 
     def find_view(self, options: RenderOptions) -> ViewSuggestion | None:
-        """Find the best view for the given options, considering format, engine, and variant."""
+        """Find the best view for the given options, or `None` if there is none.
+
+        Considers format, engine, and variant.
+
+        >>> view = app.renderer.find_view(RenderOptions(view='users/list', format='html'))
+        """
         if options.view is None:
             return None
         views = self._view_index().get(options.view, [])
@@ -106,7 +182,12 @@ class Renderer:
         return next((view for view in views if view.variant is None), views[0])
 
     async def render(self, ctx: 'Context', options: RenderOptions) -> RenderResult | None:
-        """Render content, returns `None` if nothing could be rendered."""
+        """Render content, or return `None` if nothing could be rendered.
+
+        See `ctx.render()` for a more user-friendly interface.
+
+        >>> result = await app.renderer.render(ctx, RenderOptions(text='Hello World!'))
+        """
         log = ctx.log
         if options.text is not None:
             log.trace('Rendering text response')
@@ -161,7 +242,13 @@ class Renderer:
         return await self._render_view(ctx, options)
 
     async def respond(self, ctx: 'Context', result: RenderResult, status: int | None = None) -> bool:
-        """Send rendered content as response, compressed if possible."""
+        """Send rendered content as response, compressed if possible.
+
+        Returns `False` if a response has already been sent.
+
+        >>> result = await app.renderer.render(ctx, RenderOptions(json={'hello': 'world'}))
+        >>> sent = await app.renderer.respond(ctx, result, 201)
+        """
         res = ctx.res
         if res.is_sent:
             return False
@@ -184,7 +271,10 @@ class Renderer:
         return True
 
     def warmup(self) -> None:
-        """Index all views, usually called automatically."""
+        """Index all views, usually called automatically.
+
+        >>> app.renderer.warmup()
+        """
         self._index = None
         self._view_index()
 

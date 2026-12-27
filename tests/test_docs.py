@@ -2,6 +2,10 @@
 
 import ast
 import asyncio
+import contextlib
+import doctest
+import importlib
+import io
 import re
 import subprocess
 import sys
@@ -17,6 +21,8 @@ from support.helpers import wait_for
 
 ROOT = Path(__file__).parent.parent
 DOCS = [ROOT / 'README.md', *sorted((ROOT / 'docs').glob('*.md'))]
+SRC = ROOT / 'src'
+MODULES = sorted((SRC / 'mojolicious').rglob('*.py'))
 BLOCK_RE = re.compile(r'^```python\n(.*?)^```', re.DOTALL | re.MULTILINE)
 
 
@@ -28,6 +34,33 @@ def blocks(path: Path) -> list[str]:
 def test_examples_compile(path: Path):
     for block in blocks(path):
         compile(block, str(path), 'exec', flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
+
+def docstrings(path: Path) -> list[str]:
+    """All docstrings of a module, including the ones of attributes, which only exist in the source code."""
+    nodes = [node.value for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Expr)]
+    return [node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+
+
+@pytest.mark.parametrize('path', MODULES, ids=lambda path: path.relative_to(SRC).as_posix())
+def test_inline_examples(path: Path):
+    name = '.'.join(path.relative_to(SRC).with_suffix('').parts).removesuffix('.__init__')
+    for docstring in docstrings(path):
+        examples = doctest.DocTestParser().get_examples(docstring)
+        for example in examples:
+            compile(example.source, name, 'exec', flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
+        # Only examples that show results are self-contained
+        if not any(example.want for example in examples):
+            continue
+        app = App()
+        scope = {**vars(importlib.import_module(name)), 'app': app}
+        scope['ctx'] = app.new_mock_context(headers=[('Host', 'example.com')])
+        for example in examples:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                exec(compile(example.source, name, 'single'), scope)
+            if example.want:
+                assert output.getvalue() == example.want, example.source
 
 
 def app_from_docs(name: str, skip: tuple[str, ...] = ()) -> App:

@@ -49,6 +49,7 @@ any time.
    :members:
 
 .. autoclass:: mojolicious.HTTPError
+   :members:
 ```
 
 ## Rendering
@@ -58,6 +59,7 @@ any time.
    :members:
 
 .. autoclass:: mojolicious.renderer.RenderOptions
+   :members:
 
 .. autoclass:: mojolicious.plugins.jinja.JinjaEngine
    :members:
@@ -84,8 +86,10 @@ any time.
    :members:
 
 .. autoclass:: mojolicious.WebSocketClosed
+   :members:
 
 .. autoclass:: mojolicious.SSEEvent
+   :members:
 
 .. autofunction:: mojolicious.sse.build_event
 
@@ -106,6 +110,9 @@ any time.
 
 .. autoclass:: mojolicious.validator.ValidatorResult
    :members:
+
+.. autoclass:: mojolicious.validator.ValidatorError
+   :members:
 ```
 
 ## User-Agent and Testing
@@ -119,6 +126,12 @@ any time.
    :inherited-members:
 
 .. autoclass:: mojolicious.UserAgentError
+
+.. autoclass:: mojolicious.user_agent.RequestOptions
+   :members:
+
+.. autoclass:: mojolicious.user_agent.WebSocketOptions
+   :members:
 
 .. autoclass:: mojolicious.TestUserAgent
    :members:

@@ -60,6 +60,12 @@ class DOM:
         if xml is None:
             xml = re.match(r'^\ufeff?\s*<\?xml[\s?]', markup, re.IGNORECASE) is not None
         self.xml = xml
+        """Check if the document uses XML instead of HTML semantics, like case-sensitive names.
+
+        >>> DOM('<?xml version="1.0"?><Foo/>').xml
+        True
+        """
+
         self._node: Node = parse(markup, xml)
 
     def __repr__(self) -> str:
@@ -107,26 +113,62 @@ class DOM:
     # Navigation
 
     def ancestors(self, selector: str | None = None) -> list['DOM']:
-        """All ancestor elements, optionally filtered by a CSS selector."""
+        """Get all ancestor elements, optionally filtered by a CSS selector.
+
+        >>> dom = DOM('<div><ul><li>Test</li></ul></div>')
+        >>> [element.tag for element in dom.at('li').ancestors()]
+        ['ul', 'div']
+        >>> [element.tag for element in dom.at('li').ancestors('div')]
+        ['div']
+        """
         return self._filter(selector, self._node.ancestors())
 
     def at(self, selector: str, namespaces: dict[str, str] | None = None) -> 'DOM | None':
-        """Find the first descendant element matching the CSS selector."""
+        """Find the first descendant element matching the CSS selector, or `None` if there is none.
+
+        >>> DOM('<p>One</p><p>Two</p>').at('p').text()
+        'One'
+        >>> DOM('<p>One</p>').at('div') is None
+        True
+
+        Namespace prefixes are mapped to URIs with a second argument.
+
+        >>> dom = DOM('<svg xmlns="uri:svg"><g>Test</g></svg>', xml=True)
+        >>> dom.at('ns|g', {'ns': 'uri:svg'}).text()
+        'Test'
+        """
         if not isinstance(node := self._node, ParentNode):
             return None
         element = Selector(selector, namespaces).first(node)
         return None if element is None else self._wrap(element, self.xml)
 
     def child_nodes(self) -> list['DOM']:
-        """All child nodes, including text and comments."""
+        """Get all child nodes, including text and comments.
+
+        >>> dom = DOM('<p><!-- Test --><b>123</b></p>')
+        >>> [node.type for node in dom.at('p').child_nodes()]
+        ['comment', 'tag']
+        """
         return [self._wrap(node, self.xml) for node in self._children()]
 
     def children(self, selector: str | None = None) -> list['DOM']:
-        """All child elements, optionally filtered by a CSS selector."""
+        """Get all child elements, optionally filtered by a CSS selector.
+
+        >>> dom = DOM('<div><h1>Test</h1><p>123</p></div>')
+        >>> [element.tag for element in dom.at('div').children()]
+        ['h1', 'p']
+        >>> [element.text() for element in dom.at('div').children('p')]
+        ['123']
+        """
         return self._filter(selector, [node for node in self._children() if isinstance(node, ElementNode)])
 
     def descendant_nodes(self) -> list['DOM']:
-        """All descendant nodes, including text and comments, in document order."""
+        """Get all descendant nodes, including text and comments, in document order.
+
+        >>> dom = DOM('<p><!-- Test --><b>123<!-- 456 --></b></p>')
+        >>> [node.type for node in dom.at('p').descendant_nodes()]
+        ['comment', 'tag', 'text', 'comment']
+        """
         nodes: list[DOM] = []
         stack = list(reversed(self._children()))
         while stack:
@@ -139,62 +181,117 @@ class DOM:
     def find(self, selector: str, namespaces: dict[str, str] | None = None) -> list['DOM']:
         """Find all descendant elements matching the CSS selector.
 
+        >>> dom = DOM('<a href="/">Home</a> <a>Test</a> <a href="/docs">Docs</a>')
         >>> [a.attr['href'] for a in dom.find('a[href]')]
+        ['/', '/docs']
         """
         if not isinstance(node := self._node, ParentNode):
             return []
         return [self._wrap(element, self.xml) for element in Selector(selector, namespaces).all(node)]
 
     def following(self, selector: str | None = None) -> list['DOM']:
-        """All sibling elements after this element, optionally filtered by a CSS selector."""
+        """Get all sibling elements after this element, optionally filtered by a CSS selector.
+
+        >>> dom = DOM('<h1>Test</h1><p>One</p><p>Two</p>')
+        >>> [element.text() for element in dom.at('h1').following()]
+        ['One', 'Two']
+        >>> [element.text() for element in dom.at('h1').following('p:last-of-type')]
+        ['Two']
+        """
         return self._filter(selector, self._node.siblings()[1])
 
     def following_nodes(self) -> list['DOM']:
-        """All sibling nodes after this node, including text and comments."""
+        """Get all sibling nodes after this node, including text and comments.
+
+        >>> dom = DOM('<p>A</p><!-- B -->C')
+        >>> [node.type for node in dom.at('p').following_nodes()]
+        ['comment', 'text']
+        """
         if (parent := self._node.parent) is None:
             return []
         index = parent.children.index(self._node)
         return [self._wrap(node, self.xml) for node in parent.children[index + 1 :]]
 
     def matches(self, selector: str, namespaces: dict[str, str] | None = None) -> bool:
-        """Check if this element matches the CSS selector."""
+        """Check if this element matches the CSS selector.
+
+        >>> element = DOM('<p class="a">A</p>').at('p')
+        >>> element.matches('.a'), element.matches('ul')
+        (True, False)
+        """
         node = self._node
         return isinstance(node, ElementNode) and Selector(selector, namespaces).matches(node)
 
     def next(self) -> 'DOM | None':
-        """Next sibling element."""
+        """Get the next sibling element, or `None` if there is none.
+
+        >>> str(DOM('<div><h1>Test</h1><h2>123</h2></div>').at('h1').next())
+        '<h2>123</h2>'
+        """
         return self._sibling(1, elements=True)
 
     def next_node(self) -> 'DOM | None':
-        """Next sibling node, including text and comments."""
+        """Get the next sibling node, including text and comments, or `None` if there is none.
+
+        >>> str(DOM('<p><b>123</b><!-- Test -->456</p>').at('b').next_node())
+        '<!-- Test -->'
+        """
         return self._sibling(1, elements=False)
 
     def parent(self) -> 'DOM | None':
-        """Parent of this element."""
+        """Get the parent of this element, or `None` if it has none.
+
+        >>> DOM('<p><b><i>Test</i></b></p>').at('i').parent().tag
+        'b'
+        """
         parent = self._node.parent
         return None if parent is None else self._wrap(parent, self.xml)
 
     def preceding(self, selector: str | None = None) -> list['DOM']:
-        """All sibling elements before this element, optionally filtered by a CSS selector."""
+        """Get all sibling elements before this element, optionally filtered by a CSS selector.
+
+        >>> dom = DOM('<p>One</p><p>Two</p><h1>Test</h1>')
+        >>> [element.text() for element in dom.at('h1').preceding()]
+        ['One', 'Two']
+        >>> [element.text() for element in dom.at('h1').preceding('p:first-of-type')]
+        ['One']
+        """
         return self._filter(selector, self._node.siblings()[0])
 
     def preceding_nodes(self) -> list['DOM']:
-        """All sibling nodes before this node, including text and comments."""
+        """Get all sibling nodes before this node, including text and comments.
+
+        >>> dom = DOM('A<!-- B --><p>C</p>')
+        >>> [node.type for node in dom.at('p').preceding_nodes()]
+        ['text', 'comment']
+        """
         if (parent := self._node.parent) is None:
             return []
         index = parent.children.index(self._node)
         return [self._wrap(node, self.xml) for node in parent.children[:index]]
 
     def previous(self) -> 'DOM | None':
-        """Previous sibling element."""
+        """Get the previous sibling element, or `None` if there is none.
+
+        >>> str(DOM('<div><h1>Test</h1><h2>123</h2></div>').at('h2').previous())
+        '<h1>Test</h1>'
+        """
         return self._sibling(-1, elements=True)
 
     def previous_node(self) -> 'DOM | None':
-        """Previous sibling node, including text and comments."""
+        """Get the previous sibling node, including text and comments, or `None` if there is none.
+
+        >>> str(DOM('<p>123<!-- Test --><b>456</b></p>').at('b').previous_node())
+        '<!-- Test -->'
+        """
         return self._sibling(-1, elements=False)
 
     def root(self) -> 'DOM':
-        """Root node of the tree."""
+        """Get the root node of the tree.
+
+        >>> DOM('<div><p>Test</p></div>').at('p').root().type
+        'root'
+        """
         root = self._node.root()
         return self._wrap(root if isinstance(root, ParentNode) else self._node, self.xml)
 
@@ -202,17 +299,35 @@ class DOM:
 
     @property
     def attr(self) -> Attrs:
-        """Attributes of this element, changes are reflected in the tree, boolean attributes have the value `None`."""
+        """Attributes of this element, changes are reflected in the tree, boolean attributes have the value `None`.
+
+        >>> dom = DOM('<input id="a" disabled>')
+        >>> dom.at('input').attr['id'] = 'b'
+        >>> 'disabled' in dom.at('input').attr
+        True
+        >>> str(dom)
+        '<input id="b" disabled>'
+        """
         return self._node.attrs if isinstance(self._node, ElementNode) else {}
 
     def content(self) -> str:
-        """Markup of the content of this element, or the raw value of other nodes."""
+        """Get the markup of the content of this element, or the raw value of other nodes.
+
+        >>> DOM('<div><b>Test</b></div>').at('div').content()
+        '<b>Test</b>'
+        >>> DOM('<!-- Test -->').child_nodes()[0].content()
+        ' Test '
+        """
         if isinstance(node := self._node, ParentNode):
             return ''.join(child.serialize(self.xml) for child in node.children)
         return _value(node).value
 
     def namespace(self) -> str | None:
-        """Namespace URI of this element."""
+        """Get the namespace URI of this element, or `None` if it has none.
+
+        >>> DOM('<svg xmlns="http://www.w3.org/2000/svg"><g></g></svg>').at('g').namespace()
+        'http://www.w3.org/2000/svg'
+        """
         node = self._node
         if not isinstance(node, ElementNode):
             return None
@@ -226,7 +341,11 @@ class DOM:
         return None
 
     def selector(self) -> str | None:
-        """Unique CSS selector for this element."""
+        """Get a unique CSS selector for this element.
+
+        >>> DOM('<ul><li>A</li><li id="b">B</li></ul>').at('#b').selector()
+        'ul:nth-child(1) > li:nth-child(2)'
+        """
         node = self._node
         if not isinstance(node, ElementNode):
             return None
@@ -235,7 +354,15 @@ class DOM:
 
     @property
     def tag(self) -> str | None:
-        """Tag name of this element."""
+        """Tag name of this element, can also be changed.
+
+        >>> dom = DOM('<b>Test</b>')
+        >>> dom.at('b').tag
+        'b'
+        >>> dom.at('b').tag = 'strong'
+        >>> str(dom)
+        '<strong>Test</strong>'
+        """
         return self._node.tag if isinstance(self._node, ElementNode) else None
 
     @tag.setter
@@ -244,8 +371,16 @@ class DOM:
             self._node.tag = name
 
     def text(self, *, recursive: bool = False) -> str:
-        """Text content of this element, with `recursive` the text of all descendants is included too (except for
-        `script` and `style` elements in HTML)."""
+        """Get the text content of this element.
+
+        With `recursive` the text of all descendants is included too (except for `script` and `style` elements in HTML).
+
+        >>> dom = DOM('<div>foo<p>bar</p>baz</div>')
+        >>> dom.at('div').text()
+        'foobaz'
+        >>> dom.at('div').text(recursive=True)
+        'foobarbaz'
+        """
         buffer: list[str] = []
         stack: list[Node] = list(reversed(self._children()))
         while stack:
@@ -258,11 +393,25 @@ class DOM:
 
     @property
     def type(self) -> str:
-        """Node type, `root`, `tag`, `text`, `comment`, `cdata`, `doctype`, or `pi`."""
+        """Node type, `root`, `tag`, `text`, `comment`, `cdata`, `doctype`, or `pi`.
+
+        >>> DOM('<p>Test</p>').at('p').type
+        'tag'
+        """
         return _TYPES[type(self._node)]
 
     def val(self) -> FormValue:
-        """Value of a form element (`button`, `input`, `option`, `select`, or `textarea`)."""
+        """Get the value of a form element, or `None` if it has none.
+
+        Works for `button`, `input`, `option`, `select`, and `textarea`. For a `select` element with `multiple`
+        attribute it is a list of all selected values.
+
+        >>> DOM('<input name="a" value="b">').at('input').val()
+        'b'
+        >>> dom = DOM('<select multiple><option selected>a</option><option selected>b</option></select>')
+        >>> dom.at('select').val()
+        ['a', 'b']
+        """
         tag, attrs = self.tag, self.attr
         value = attrs.get('value')
         if tag == 'option':
@@ -283,12 +432,22 @@ class DOM:
     # Manipulation
 
     def append(self, content: Content) -> 'DOM':
-        """Append HTML/XML after this element."""
+        """Append HTML/XML after this element.
+
+        >>> str(DOM('<div><h1>Test</h1></div>').at('h1').append('<h2>123</h2>').root())
+        '<div><h1>Test</h1><h2>123</h2></div>'
+        """
         self._add_sibling(self._parse(content), before=False)
         return self
 
     def append_content(self, content: Content) -> 'DOM':
-        """Append HTML/XML to the content of this element, or raw text to the value of other nodes."""
+        """Append HTML/XML to the content of this element, or raw text to the value of other nodes.
+
+        >>> str(DOM('<div><h1>Test</h1></div>').at('h1').append_content('<b>123</b>').root())
+        '<div><h1>Test<b>123</b></h1></div>'
+        >>> str(DOM('<!-- Test -->').child_nodes()[0].append_content('123 ').root())
+        '<!-- Test 123 -->'
+        """
         if not isinstance(node := self._node, ParentNode):
             _value(node).value += str(content)
             return self
@@ -297,12 +456,22 @@ class DOM:
         return self
 
     def prepend(self, content: Content) -> 'DOM':
-        """Prepend HTML/XML before this element."""
+        """Prepend HTML/XML before this element.
+
+        >>> str(DOM('<div><h2>123</h2></div>').at('h2').prepend('<h1>Test</h1>').root())
+        '<div><h1>Test</h1><h2>123</h2></div>'
+        """
         self._add_sibling(self._parse(content), before=True)
         return self
 
     def prepend_content(self, content: Content) -> 'DOM':
-        """Prepend HTML/XML to the content of this element, or raw text to the value of other nodes."""
+        """Prepend HTML/XML to the content of this element, or raw text to the value of other nodes.
+
+        >>> str(DOM('<div><h2>123</h2></div>').at('h2').prepend_content('<b>Test</b>').root())
+        '<div><h2><b>Test</b>123</h2></div>'
+        >>> str(DOM('<!-- 123 -->').child_nodes()[0].prepend_content(' Test').root())
+        '<!-- Test 123 -->'
+        """
         if not isinstance(node := self._node, ParentNode):
             _value(node).value = str(content) + _value(node).value
             return self
@@ -311,15 +480,31 @@ class DOM:
         return self
 
     def remove(self) -> None:
-        """Remove this element from the tree."""
+        """Remove this element from the tree.
+
+        >>> dom = DOM('<div><h1>Test</h1><p>123</p></div>')
+        >>> dom.at('h1').remove()
+        >>> str(dom)
+        '<div><p>123</p></div>'
+        """
         self._node.detach()
 
     def replace(self, content: Content) -> None:
-        """Replace this element with HTML/XML."""
+        """Replace this element with HTML/XML.
+
+        >>> dom = DOM('<div><h1>Test</h1></div>')
+        >>> dom.at('h1').replace('<h2>123</h2>')
+        >>> str(dom)
+        '<div><h2>123</h2></div>'
+        """
         self.prepend(content).remove()
 
     def replace_content(self, content: Content) -> 'DOM':
-        """Replace the content of this element with HTML/XML, or the value of other nodes with raw text."""
+        """Replace the content of this element with HTML/XML, or the value of other nodes with raw text.
+
+        >>> str(DOM('<div><h1>Test</h1></div>').at('h1').replace_content('<b>123</b>').root())
+        '<div><h1><b>123</b></h1></div>'
+        """
         if not isinstance(node := self._node, ParentNode):
             _value(node).value = str(content)
             return self
@@ -328,7 +513,13 @@ class DOM:
         return self.append_content(content)
 
     def strip(self) -> None:
-        """Remove this element while preserving its content."""
+        """Remove this element while preserving its content.
+
+        >>> dom = DOM('<div><h1>Test</h1></div>')
+        >>> dom.at('h1').strip()
+        >>> str(dom)
+        '<div>Test</div>'
+        """
         node = self._node
         if not isinstance(node, ElementNode) or (parent := node.parent) is None:
             return
@@ -339,7 +530,11 @@ class DOM:
         node.detach()
 
     def wrap(self, content: Content) -> 'DOM':
-        """Wrap HTML/XML around this element, it is placed in the innermost element of the wrapper."""
+        """Wrap HTML/XML around this element, it is placed in the innermost element of the wrapper.
+
+        >>> str(DOM('<p><b>Test</b></p>').at('b').wrap('<div><i></i></div>').root())
+        '<p><div><i><b>Test</b></i></div></p>'
+        """
         node = self._node
         wrapper = self._parse(content)
         inner = _innermost(wrapper)
@@ -351,7 +546,11 @@ class DOM:
         return self
 
     def wrap_content(self, content: Content) -> 'DOM':
-        """Wrap HTML/XML around the content of this element."""
+        """Wrap HTML/XML around the content of this element, it is placed in the innermost element of the wrapper.
+
+        >>> str(DOM('<p>Test<b>123</b></p>').at('p').wrap_content('<div><i></i></div>').root())
+        '<p><div><i>Test<b>123</b></i></div></p>'
+        """
         node = self._node
         wrapper = self._parse(content)
         inner = _innermost(wrapper)

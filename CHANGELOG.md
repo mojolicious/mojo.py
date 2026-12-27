@@ -9,6 +9,7 @@
     also been requested by the client is selected.
   * Added the `with_jar` option to `UserAgent` requests and WebSocket connections, to not use the cookie jar for a single
     request.
+  * Added descriptions for all attributes, and examples for almost all methods, to the API reference.
 
 ### Incompatible Changes
 
@@ -41,6 +42,7 @@
   * Fixed unencrypted responses being able to set and replace secure cookies of `UserAgent`.
   * Fixed the content of `<iframe>`, `<noembed>`, `<noframes>` and `<xmp>` elements not being parsed as text.
   * Fixed `tags.label_for()` not adding the class `field-with-error` to labels of fields that failed validation.
+  * Fixed `tags.datetime_field()` to use the type `datetime-local`, browsers do not support `datetime`.
   * Fixed `If-Modified-Since` headers with very large numbers resulting in a `500` response with Python 3.12.
 
 ## v0.0.5 (2026-12-25)

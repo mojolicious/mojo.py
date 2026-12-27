@@ -1,5 +1,7 @@
-"""Wire debugging, set the `MOJO_SERVER_DEBUG` or `MOJO_CLIENT_DEBUG` environment variables to see everything the web
-server and the user agent send and receive on STDERR.
+"""Wire debugging for the web server and the user agent.
+
+Set the `MOJO_SERVER_DEBUG` or `MOJO_CLIENT_DEBUG` environment variables to see everything they send and receive on
+STDERR.
 
 The debug classes are only used when the environment variables are set, so there is no overhead otherwise.
 """
@@ -28,8 +30,10 @@ def server_debug() -> bool:
 
 
 def debug_client(client: Any) -> None:
-    """Show all data sent and received by an `httpx2.AsyncClient`. This relies on internals of httpx2 and httpcore2, so
-    it warns instead of failing if they ever change."""
+    """Show all data sent and received by an `httpx2.AsyncClient`.
+
+    This relies on internals of httpx2 and httpcore2, so it warns instead of failing if they ever change.
+    """
     for transport in [getattr(client, '_transport', None), *getattr(client, '_mounts', {}).values()]:
         if transport is None:
             continue

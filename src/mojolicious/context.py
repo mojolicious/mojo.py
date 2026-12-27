@@ -99,13 +99,61 @@ class Context:
 
     def __init__(self, app: 'App', req: 'ServerRequest', res: 'ServerResponse') -> None:
         self.app = app
+        """Application that handles the request.
+
+        >>> ctx.app.log.debug('Hello Mojo')
+        """
+
         self.content = Content()
+        """Partial content for layouts, the rendered view is available as `content.main`.
+
+        .. code-block:: html+jinja
+
+           <head>{{ content.head }}</head>
+           <body>{{ content.main }}</body>
+        """
+
         self.exception_format = app.exception_format
+        """Format for exception and not found responses (`html`, `json`, or `txt`).
+
+        Defaults to the value of `app.exception_format`.
+
+        >>> ctx.exception_format = 'json'
+        """
+
         self.log = RequestLogger(app.log, req.request_id)
+        """Application logger that includes the request id with every message.
+
+        >>> ctx.log.debug('This is a log message with request id')
+        """
+
         self.plan: Plan | None = None
+        """Routing results for the current request, or `None` if there is no matching route.
+
+        >>> pattern = ctx.plan.endpoint.pattern.unparsed
+        """
+
         self.req = req
+        """HTTP request.
+
+        >>> method = ctx.req.method
+        >>> agent = ctx.req.get('User-Agent')
+        >>> data = await ctx.req.json()
+        """
+
         self.res = res
+        """HTTP response.
+
+        >>> ctx.res.set('Cache-Control', 'public, max-age=300')
+        >>> ctx.res.append('Vary', 'Accept-Encoding')
+        """
+
         self.stash: dict[str, Any] = dict(app.defaults)
+        """Data storage for the current request, which includes the values of placeholders, and is available in views.
+
+        >>> ctx.stash['title'] = 'Welcome!'
+        >>> user_id = ctx.stash['id']
+        """
 
         if req.max_message_size is None:
             req.max_message_size = app.max_request_size
@@ -172,7 +220,14 @@ class Context:
         return self._ws
 
     def accepts(self, allowed: list[str] | None = None) -> list[str] | None:
-        """Select the best possible representations for the resource, based on the `Accept` header and extension."""
+        """Select the best possible representations for the resource, or `None` if there are none.
+
+        Based on the `Accept` header and extension.
+
+        >>> if ctx.accepts(['json']):
+        ...     await ctx.render(json={'hello': 'world'})
+        >>> formats = ctx.accepts(['html', 'json'])
+        """
         formats = self.app.mime.detect(self.req.get('Accept') or '')
         if isinstance(ext := self.stash.get('ext'), str):
             formats.insert(0, ext)
@@ -182,7 +237,10 @@ class Context:
 
     @property
     def config(self) -> dict[str, Any]:
-        """Application config."""
+        """Application config.
+
+        >>> name = ctx.config['name']
+        """
         return self.app.config
 
     async def content_for(
@@ -190,7 +248,11 @@ class Context:
     ) -> str:
         """Append partial content, can be used in templates with a `call` block.
 
-        >>> {% call content_for('head') %}<link rel="stylesheet" href="/app.css">{% endcall %}
+        >>> await ctx.content_for('head', '<link rel="stylesheet" href="/app.css">')
+
+        .. code-block:: html+jinja
+
+           {% call content_for('head') %}<link rel="stylesheet" href="/app.css">{% endcall %}
         """
         if (source := caller if caller is not None else content) is not None:
             value = await maybe_await(source()) if callable(source) else source
@@ -198,7 +260,11 @@ class Context:
         return ''
 
     def finish_sse(self) -> None:
-        """Finish the Server-Sent Events response."""
+        """Finish the Server-Sent Events response.
+
+        >>> await ctx.write_sse('Goodbye World!')
+        >>> ctx.finish_sse()
+        """
         if self._sse is not None and not self._sse_closed:
             self._sse_closed = True
             self._sse.put_nowait(None)
@@ -208,7 +274,7 @@ class Context:
         """Data storage persistent only for the next request, stored in the session.
 
         >>> ctx.flash['message'] = 'User created successfully!'
-        >>> message = ctx.flash.get('message')
+        >>> await ctx.redirect_to('show_user', id=23)
         """
         if self._flash is None:
             self._flash = Flash(self.session)
@@ -216,32 +282,50 @@ class Context:
 
     @property
     def home(self) -> Path:
-        """Application home directory."""
+        """Application home directory.
+
+        >>> path = ctx.home / 'data' / 'important.txt'
+        """
         return self.app.home
 
     @property
     def is_established(self) -> bool:
-        """Check if a WebSocket connection has been established."""
+        """Check if a WebSocket connection has been established.
+
+        >>> if ctx.is_established:
+        ...     await ctx.ws.send('Hello!')
+        """
         return self._ws is not None
 
     @property
     def is_session_active(self) -> bool:
-        """Check if the session has been loaded."""
+        """Check if the session has been loaded.
+
+        >>> user = ctx.session.get('user') if ctx.is_session_active else None
+        """
         return self._session is not None
 
     @property
     def is_websocket(self) -> bool:
-        """Check if the request is a WebSocket handshake."""
+        """Check if the request is a WebSocket handshake.
+
+        >>> if ctx.is_websocket:
+        ...     ws = await ctx.accept()
+        """
         return self.req.is_websocket
 
     @property
     def models(self) -> SimpleNamespace:
-        """Application models."""
+        """Application models.
+
+        >>> user = await ctx.models.users.find(23)
+        """
         return self.app.models
 
     def on_finish[F: Callable[[], Any]](self, fn: F) -> F:
-        """Register a function, which may be sync or async, to be called once the response has been sent or the client
-        has disconnected, can also be used as a decorator.
+        """Register a function to be called once the response has been sent or the client has disconnected.
+
+        The function may be sync or async. Can also be used as a decorator.
 
         >>> ctx.on_finish(lambda: ctx.log.debug('Done'))
         >>> @ctx.on_finish
@@ -252,7 +336,17 @@ class Context:
         return fn
 
     async def params(self, *, not_empty: bool = False) -> Params:
-        """Query and form parameters combined."""
+        """Get query and form parameters combined, with `not_empty` parameters without a value are ignored.
+
+        >>> params = await ctx.params()
+        >>> name = params.get('name', 'World')
+        >>> names = params.get_all('name')
+
+        For more control you can also access them separately.
+
+        >>> page = ctx.req.query.get('page')
+        >>> name = (await ctx.req.form()).get('name')
+        """
         if self._params is None:
             params = Params(self.req.query)
             for name, value in await self.req.form():
@@ -270,7 +364,12 @@ class Context:
         query: Mapping[str, Any] | Params | None = None,
         **values: Any,
     ) -> None:
-        """Send a redirect response."""
+        """Send a redirect response, the location is generated with `url_for`.
+
+        >>> await ctx.redirect_to('show_user', id=23)
+        >>> await ctx.redirect_to('/index.html', status=301)
+        >>> await ctx.redirect_to('https://mojolicious.org')
+        """
         location = self.url_for(target, absolute=True, fragment=fragment, query=query, **values)
         await self.res.status(status).set('Location', location).send()
 
@@ -293,11 +392,17 @@ class Context:
         maybe: bool = False,
         **stash: Any,
     ) -> bool:
-        """Render dynamic content and send it as response, additional keyword arguments are added to the stash.
+        """Render dynamic content and send it as response.
+
+        Additional keyword arguments are added to the stash. With `maybe` the return value is `False` if nothing could
+        be rendered, instead of raising `LookupError`.
 
         >>> await ctx.render(text='Hello World!')
         >>> await ctx.render(json={'hello': 'world'}, status=201)
+        >>> await ctx.render(data=image, format='png')
+        >>> await ctx.render(inline='{{ 1 + 1 }}')
         >>> await ctx.render(view='users/list', users=users)
+        >>> await ctx.render(view='users/feed', format='xml')
         """
         options = RenderOptions(
             text=text, json=json, yaml=yaml, data=data, inline=inline, inline_layout=inline_layout, view=view,
@@ -331,8 +436,14 @@ class Context:
         pretty: bool = False,
         **stash: Any,
     ) -> Markup | None:
-        """Render content to a string instead of sending a response, additional stash values are only visible
-        during rendering."""
+        """Render content to a string instead of sending a response.
+
+        Additional stash values are only visible during rendering. The return value is `None` if nothing could be
+        rendered.
+
+        >>> html = await ctx.render_to_string('mails/welcome', user='sri')
+        >>> two = await ctx.render_to_string(inline='{{ 1 + 1 }}')
+        """
         options = RenderOptions(
             text=text, json=json, yaml=yaml, data=data, inline=inline, inline_layout=inline_layout, view=view,
             layout=layout, format=format, variant=variant, engine=engine, pretty=pretty,
@@ -351,10 +462,16 @@ class Context:
         return None if result is None else Markup(result.output.decode())
 
     async def respond_to(self, **handlers: ResponseHandler) -> None:
-        """Automatically select the best possible representation for the resource, without a match the `any`
-        representation or an empty `204` response is used.
+        """Automatically select the best possible representation for the resource.
 
-        >>> await ctx.respond_to(json={'json': {'hello': 'world'}}, html=show_html, any={'status': 406})
+        Handlers are functions or arguments for `render`. Without a match the `any` representation or an empty `204`
+        response is used.
+
+        >>> await ctx.respond_to(
+        ...     json={'json': {'message': 'Welcome!'}},
+        ...     html={'view': 'welcome'},
+        ...     any=lambda ctx: ctx.redirect_to('index'),
+        ... )
         """
         handler = next((handlers[fmt] for fmt in self.accepts() or [] if fmt in handlers), handlers.get('any'))
         if callable(handler):
@@ -365,7 +482,13 @@ class Context:
             await self.res.status(204).send()
 
     def schema(self, schema: Mapping[str, Any] | str) -> Callable[[Any], 'ValidatorResult']:
-        """Get a JSON schema validation function."""
+        """Get a validation function for a named or inline JSON schema.
+
+        >>> validate = ctx.schema({'type': 'object', 'required': ['name']})
+        >>> result = validate({'name': 'sri'})
+        >>> result.is_valid
+        True
+        """
         return self.app.validator.schema(schema)
 
     async def send_file(
@@ -399,7 +522,16 @@ class Context:
     def session(self) -> dict[str, Any]:
         """Persistent data storage for the next few requests, stored in a signed cookie.
 
+        Cookies are usually limited to 4KiB by browsers.
+
         >>> ctx.session['user'] = 'sri'
+        >>> user = ctx.session.get('user')
+        >>> del ctx.session['user']
+
+        The lifetime can be changed for a single session, in seconds from now or with an absolute epoch time.
+
+        >>> ctx.session['expiration'] = 604800
+        >>> ctx.session['expires'] = 1  # Delete the session
         """
         if self._session is None:
             self._session = self.app.session.load(self) or {}
@@ -407,7 +539,11 @@ class Context:
 
     @property
     def ua(self) -> 'UserAgent':
-        """Application user agent."""
+        """Application user agent.
+
+        >>> res = await ctx.ua.get('https://mojolicious.org')
+        >>> title = (await res.html()).at('title').text()
+        """
         return self.app.ua
 
     def url_for(
@@ -420,8 +556,9 @@ class Context:
         query: Mapping[str, Any] | Params | None = None,
         **values: Any,
     ) -> str:
-        """Generate a URL for a route name, a path, or the current route, additional keyword arguments are values for
-        placeholders.
+        """Generate a URL for a route name, a path, or the current route.
+
+        Additional keyword arguments are values for placeholders.
 
         >>> ctx.url_for('show_user', id=23)
         >>> ctx.url_for('/some/path', absolute=True, fragment='whatever')
@@ -442,13 +579,22 @@ class Context:
         return self._url_for_path(route.render(values), route.has_websocket(), absolute, fragment, query)
 
     def url_for_asset(self, path: str, *, absolute: bool = False) -> str:
-        """Generate a URL for a static asset with a checksum in its name."""
+        """Generate a URL for a static asset with a checksum in its name.
+
+        >>> url = ctx.url_for_asset('/app.js')
+        """
         if _is_absolute(path):
             return path
         return self.url_for(self.app.static.asset_path(path), absolute=absolute)
 
     def url_for_file(self, path: str, *, absolute: bool = False) -> str:
-        """Generate a URL for a static file."""
+        """Generate a URL for a static file.
+
+        >>> ctx.url_for_file('/logo.png')
+        '/static/logo.png'
+        >>> ctx.url_for_file('/logo.png', absolute=True)
+        'http://example.com/static/logo.png'
+        """
         if _is_absolute(path):
             return path
         return self.url_for(self.app.static.file_path(path), absolute=absolute)
@@ -463,7 +609,14 @@ class Context:
         query: Mapping[str, Any] | None = None,
         **values: Any,
     ) -> str:
-        """Generate a URL like `url_for` and preserve the current query parameters, use `None` to remove one."""
+        """Generate a URL like `url_for` and preserve the current query parameters, use `None` to remove one.
+
+        >>> ctx = app.new_mock_context(path='/list?q=mojo&page=1')
+        >>> ctx.url_with('/list', query={'page': 2})
+        '/list?q=mojo&page=2'
+        >>> ctx.url_with('/list', query={'page': None})
+        '/list?q=mojo'
+        """
         # Params, so repeated values like "?tag=a&tag=b" are kept
         params = Params(self.req.query)
         for name, value in (query or {}).items():
@@ -476,11 +629,15 @@ class Context:
         return self.url_for(target, absolute=absolute, fragment=fragment, query=params, **values)
 
     async def validation(self) -> 'Validation':
-        """Validate form and query parameters. For CSRF protection the token can also be sent with an `X-CSRF-Token`
-        header.
+        """Validate form and query parameters.
+
+        For CSRF protection the token can also be sent with an `X-CSRF-Token` header.
 
         >>> v = await ctx.validation()
-        >>> v.required('name', 'trim').size(1, 20)
+        >>> v.required('title', 'trim').size(3, 50)
+        >>> title = v.get('title')
+        >>> v.required('tarball').upload().size(1, 1048576)
+        >>> tarball = v.get('tarball')
         """
         if self._validation is None:
             params = await self.params()
@@ -517,7 +674,11 @@ class Context:
 
     @property
     def ws(self) -> 'WebSocket | None':
-        """Established WebSocket connection."""
+        """Established WebSocket connection, or `None` if the handshake has not been accepted yet.
+
+        >>> await ctx.accept()
+        >>> await ctx.ws.send('Hello World!')
+        """
         return self._ws
 
     async def _finished(self) -> None:
@@ -557,7 +718,12 @@ class Context:
 
 
 class Flash:
-    """Flash values, reading returns values from the previous request and writing stores them for the next one."""
+    """Flash values, reading returns values from the previous request and writing stores them for the next one.
+
+    >>> ctx.flash['message'] = 'User created successfully!'
+    >>> if 'message' in ctx.flash:
+    ...     message = ctx.flash['message']
+    """
 
     def __init__(self, session: dict[str, Any]) -> None:
         self._session = session
@@ -572,7 +738,10 @@ class Flash:
         self._session.setdefault('next_flash', {})[name] = value
 
     def get(self, name: str, default: Any = None) -> Any:
-        """Get a flash value from the previous request."""
+        """Get a flash value from the previous request.
+
+        >>> message = ctx.flash.get('message', 'Nothing to report')
+        """
         return self._session.get('flash', {}).get(name, default)
 
 

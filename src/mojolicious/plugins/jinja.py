@@ -41,10 +41,18 @@ class JinjaEngine:
             trim_blocks=True,
             lstrip_blocks=True,
         )
+        """Jinja environment, for custom filters and globals.
+
+        >>> app.renderer.engines['jinja'].env.globals['version'] = '1.0'
+        """
+
         self._inline: Cache[jinja2.Template] = Cache()
 
     async def render(self, ctx: 'Context', options: RenderOptions) -> str:
-        """Render an inline template or a view file."""
+        """Render an inline template or a view file, used by the renderer.
+
+        >>> html = await app.renderer.engines['jinja'].render(ctx, RenderOptions(inline='{{ 1 + 1 }}'))
+        """
         # Only development needs to check view files for changes on every render, the mode can change at any time
         self.env.auto_reload = ctx.app.mode == 'development'
         if options.inline is not None:

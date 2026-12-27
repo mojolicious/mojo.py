@@ -104,8 +104,15 @@ def helpers_plugin(app: 'App') -> None:
 
 
 def csrf_token(ctx: 'Context') -> str:
-    """Get a CSRF token for the current session, a new one is generated if necessary. The token is masked with a fresh
-    random value every time, to protect against BREACH attacks, but stays valid for the whole session."""
+    """Get a CSRF token for the current session, a new one is generated if necessary.
+
+    The token is masked with a fresh random value every time, to protect against BREACH attacks, but stays valid for the
+    whole session.
+
+    .. code-block:: html+jinja
+
+       <meta name="csrf-token" content="{{ csrf_token() }}">
+    """
     session = ctx.session
     if 'csrf_token' not in session:
         session['csrf_token'] = secrets.token_hex(20)
@@ -113,21 +120,35 @@ def csrf_token(ctx: 'Context') -> str:
 
 
 def current_route(ctx: 'Context') -> str | None:
-    """Get the name of the current route."""
+    """Get the name of the current route, or `None` if there is none.
+
+    .. code-block:: html+jinja
+
+       <a href="/login"{% if current_route() == 'login' %} class="active"{% endif %}>Login</a>
+    """
     if ctx.plan is None or (endpoint := ctx.plan.endpoint) is None:
         return None
     return endpoint.custom_name or endpoint.default_name
 
 
 async def exception(ctx: 'Context', error: BaseException) -> bool:
-    """Render an exception response, or close the WebSocket connection."""
+    """Render an exception response, or close the WebSocket connection.
+
+    >>> try:
+    ...     await ctx.models.users.sync()
+    ... except ValueError as error:
+    ...     await ctx.exception(error)
+    """
     if ctx.is_websocket:
         return await ctx.websocket_exception(error)
     return await ctx.http_exception(error)
 
 
 async def html_exception(ctx: 'Context', error: BaseException) -> bool:
-    """Render an HTML exception page, looks for `exception.<mode>` and `exception` views first."""
+    """Render an HTML exception page, looks for `exception.<mode>` and `exception` views first.
+
+    >>> await ctx.html_exception(ValueError('Something went wrong!'))
+    """
     ctx.stash['exception'] = error
     mode = ctx.app.mode
     status = _error_status(error)
@@ -141,7 +162,10 @@ async def html_exception(ctx: 'Context', error: BaseException) -> bool:
 
 
 async def html_not_found(ctx: 'Context') -> bool:
-    """Render an HTML not found page, looks for `not_found.<mode>` and `not_found` views first."""
+    """Render an HTML not found page, looks for `not_found.<mode>` and `not_found` views first.
+
+    >>> await ctx.html_not_found()
+    """
     ctx.stash['exception'] = None
     mode = ctx.app.mode
     if await ctx.render(view=f'not_found.{mode}', format='html', maybe=True, status=404):
@@ -154,7 +178,10 @@ async def html_not_found(ctx: 'Context') -> bool:
 
 
 async def http_exception(ctx: 'Context', error: BaseException) -> bool:
-    """Log an exception and render a response in the current exception format (`html`, `json`, or `txt`)."""
+    """Log an exception and render a response in the current exception format (`html`, `json`, or `txt`).
+
+    >>> await ctx.http_exception(HTTPError(400, 'Invalid input'))
+    """
     status = _error_status(error)
 
     # Client errors are not worth a stack trace
@@ -196,14 +223,20 @@ async def include(
 ) -> Markup:
     """Render a partial view, stash values can be passed as keyword arguments.
 
-    >>> {{ include('partials/menu', active='home') }}
+    .. code-block:: html+jinja
+
+       {{ include('partials/menu', active='home') }}
     """
     rendered = await ctx.render_to_string(view, format=format, variant=variant, layout=layout, engine=engine, **stash)
     return rendered or Markup('')
 
 
 def inspect(ctx: 'Context', value: Any) -> str:
-    """Pretty print a value for debugging."""
+    """Pretty print a value for debugging.
+
+    >>> ctx.inspect({'user': 'sri', 'roles': ['admin']})
+    "{'roles': ['admin'], 'user': 'sri'}"
+    """
     return pprint.pformat(value)
 
 
@@ -217,7 +250,10 @@ def is_fresh(ctx: 'Context', *, etag: str | None = None, last_modified: datetime
 
 
 async def json_exception(ctx: 'Context', error: BaseException) -> bool:
-    """Render a JSON exception response, with details in development mode."""
+    """Render a JSON exception response, with details in development mode.
+
+    >>> await ctx.json_exception(ValueError('Something went wrong!'))
+    """
     status = _error_status(error)
     if ctx.app.mode == 'development':
         details = {
@@ -230,12 +266,19 @@ async def json_exception(ctx: 'Context', error: BaseException) -> bool:
 
 
 async def json_not_found(ctx: 'Context') -> bool:
-    """Render a JSON not found response."""
+    """Render a JSON not found response.
+
+    >>> await ctx.json_not_found()
+    """
     return await ctx.render(json={'error': {'message': 'Not Found'}}, pretty=True, status=404)
 
 
 async def not_found(ctx: 'Context') -> bool:
-    """Render a not found response in the current exception format."""
+    """Render a not found response in the current exception format.
+
+    >>> if user is None:
+    ...     return await ctx.not_found()
+    """
     match ctx.exception_format:
         case 'txt':
             return await ctx.txt_not_found()
@@ -254,13 +297,21 @@ async def proxy_get(ctx: 'Context', url: str, **options: Unpack['RequestKwargs']
 
 
 async def proxy_post(ctx: 'Context', url: str, **options: Unpack['RequestKwargs']) -> None:
-    """Proxy a `POST` request to another server and stream the response back to the client."""
+    """Proxy a `POST` request to another server and stream the response back to the client.
+
+    >>> await ctx.proxy_post('https://example.com/search', form={'q': 'mojo'})
+    """
     await proxy_request(ctx, 'POST', url, **options)
 
 
 async def proxy_request(ctx: 'Context', method: str, url: str, **options: Unpack['RequestKwargs']) -> None:
-    """Proxy a request to another server and stream the response back to the client, options are the same as for
-    `ctx.ua.request()`. Request headers, including cookies, have to be forwarded explicitly."""
+    """Proxy a request to another server and stream the response back to the client.
+
+    Options are the same as for `ctx.ua.request()`. Request headers, including cookies, have to be forwarded explicitly.
+
+    >>> token = {'Authorization': ctx.req.get('Authorization') or ''}
+    >>> await ctx.proxy_request('PUT', 'https://example.com/upload', headers=token, body=ctx.req)
+    """
     options['stream'] = True
     # Cookies belong to the client and not the application
     options.setdefault('with_jar', False)
@@ -293,21 +344,37 @@ def timing_begin(ctx: 'Context', name: str) -> None:
 
 
 def timing_elapsed(ctx: 'Context', name: str) -> float | None:
-    """Seconds elapsed since a named timer was started."""
+    """Get the seconds elapsed since a named timer was started, or `None` if there is no such timer.
+
+    >>> ctx.timing.begin('db')
+    >>> elapsed = ctx.timing.elapsed('db')
+    """
     if (started := ctx.stash.get('mojo.timing', {}).get(name)) is None:
         return None
     return time.perf_counter() - started
 
 
 def timing_rps(ctx: 'Context', seconds: float) -> float | None:
-    """Requests per second for a duration."""
+    """Calculate how many requests could be performed in one second, if every one took this many seconds.
+
+    The return value is `None` for zero seconds.
+
+    >>> ctx.timing.rps(0.001)
+    1000.0
+    """
     return None if seconds == 0 else 1 / seconds
 
 
 def timing_server_timing(
     ctx: 'Context', metric: str, description: str | None = None, duration: float | None = None
 ) -> None:
-    """Add a metric to the `Server-Timing` response header, the duration is in seconds."""
+    """Add a metric to the `Server-Timing` response header, the duration is in seconds.
+
+    >>> ctx.timing.server_timing('miss')
+    >>> ctx.timing.server_timing('db', 'Database', 0.0001)
+    >>> ctx.res.headers.get_all('Server-Timing')
+    ['miss, db;desc="Database";dur=0.1']
+    """
     value = metric
     if description is not None:
         value += f';desc="{description}"'
@@ -317,8 +384,9 @@ def timing_server_timing(
 
 
 def set_signed_cookie(ctx: 'Context', name: str, value: str, **options: Unpack['CookieOptions']) -> None:
-    """Set a cookie signed with the first of the application secrets, options are the same as for
-    `ctx.res.set_cookie()`.
+    """Set a cookie signed with the first of the application secrets.
+
+    Options are the same as for `ctx.res.set_cookie()`.
 
     >>> ctx.set_signed_cookie('user', 'sri', http_only=True)
     """
@@ -326,13 +394,21 @@ def set_signed_cookie(ctx: 'Context', name: str, value: str, **options: Unpack['
 
 
 def signed_cookie(ctx: 'Context', name: str) -> str | None:
-    """Get the value of a signed cookie, if its signature can be verified with one of the application secrets."""
+    """Get the value of a signed cookie, or `None` if its signature cannot be verified.
+
+    All of the application secrets are tried.
+
+    >>> user = ctx.signed_cookie('user')
+    """
     cookie = ctx.req.cookies.get(name)
     return None if cookie is None else verify(ctx.app.secrets, name, cookie)
 
 
 async def txt_exception(ctx: 'Context', error: BaseException) -> bool:
-    """Render a plain text exception response, with a stack trace in development mode."""
+    """Render a plain text exception response, with a stack trace in development mode.
+
+    >>> await ctx.txt_exception(ValueError('Something went wrong!'))
+    """
     status = _error_status(error)
     if ctx.app.mode == 'development':
         return await ctx.render(text=''.join(traceback.format_exception(error)), status=status)
@@ -340,12 +416,18 @@ async def txt_exception(ctx: 'Context', error: BaseException) -> bool:
 
 
 async def txt_not_found(ctx: 'Context') -> bool:
-    """Render a plain text not found response."""
+    """Render a plain text not found response.
+
+    >>> await ctx.txt_not_found()
+    """
     return await ctx.render(text='Not Found', status=404)
 
 
 async def websocket_exception(ctx: 'Context', error: BaseException) -> bool:
-    """Log an exception and close the WebSocket connection, or deny the handshake if it was not established."""
+    """Log an exception and close the WebSocket connection, or deny the handshake if it was not established.
+
+    >>> await ctx.websocket_exception(ValueError('Something went wrong!'))
+    """
     ctx.log.error('WebSocket error', exc_info=error)
     if (ws := ctx.ws) is not None:
         await ws.close(1011)

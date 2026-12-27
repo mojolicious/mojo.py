@@ -32,18 +32,68 @@ class Session:
     """
 
     app: 'App'
+    """Application this session manager belongs to."""
+
     cookie_name: str = 'mojolicious'
+    """Name of the session cookie.
+
+    >>> app.session.cookie_name = 'myapp'
+    """
+
     cookie_domain: str | None = None
+    """Domain of the session cookie, limited to the current host by default.
+
+    >>> app.session.cookie_domain = '.example.com'
+    """
+
     cookie_path: str = '/'
+    """Path of the session cookie.
+
+    >>> app.session.cookie_path = '/app'
+    """
+
     encrypted: bool = False
+    """Encrypt session cookies instead of just signing them, requires the `cryptography` package.
+
+    >>> app.session.encrypted = True
+    """
+
     expiration: int = 3600
+    """Default lifetime of sessions in seconds, renewed with every response that stores the session.
+
+    >>> app.session.expiration = 604800
+    """
+
     http_only: bool = True
+    """Do not let JavaScript access the session cookie.
+
+    >>> app.session.http_only = False
+    """
+
     partitioned: bool = False
+    """Use partitioned storage for the session cookie, for applications embedded into other sites.
+
+    >>> app.session.partitioned = True
+    >>> app.session.secure = True
+    """
+
     same_site: SameSite = 'lax'
+    """Limit the session cookie to requests from the same site (`strict`, `lax`, or `none`).
+
+    >>> app.session.same_site = 'strict'
+    """
+
     secure: bool = False
+    """Only send the session cookie with HTTPS requests.
+
+    >>> app.session.secure = True
+    """
 
     def load(self, ctx: 'Context') -> dict[str, Any] | None:
-        """Load session data from the request cookie."""
+        """Load session data from the request cookie, returns `None` if there is no valid session.
+
+        >>> data = app.session.load(ctx)
+        """
         if (cookie := ctx.req.cookies.get(self.cookie_name)) is None:
             return None
         secrets = self.app.secrets
@@ -72,7 +122,10 @@ class Session:
         return session
 
     def store(self, ctx: 'Context', data: dict[str, Any]) -> None:
-        """Store session data in a response cookie."""
+        """Store session data in a response cookie.
+
+        >>> app.session.store(ctx, {'user': 'sri'})
+        """
         data.pop('flash', None)
         if not data and self.cookie_name not in ctx.req.cookies:
             return

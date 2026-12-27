@@ -46,17 +46,40 @@ class CLI:
 
     def __init__(self, app: 'App') -> None:
         self.app = app
+        """Application this command line interface belongs to."""
+
         self.commands: dict[str, Command] = {}
+        """Registered commands by name, the built-in ones are loaded right before a command runs.
+
+        >>> @app.hook('command:init')
+        ... async def hide_version(app, args):
+        ...     app.cli.commands['version'].hidden = True
+        """
+
         self.command_paths: list[Path] = [app.home / 'cli']
+        """Directories to load command modules from.
+
+        >>> app.cli.command_paths.append(app.home / 'more_commands')
+        """
 
     def add_command(self, name: str, run: CommandFunction, *, description: str = '', hidden: bool = False) -> None:
-        """Add a command."""
+        """Add a command, hidden ones are only listed with `--show-all`.
+
+        >>> async def hello(app, args):
+        ...     print('Hello World!')
+        >>> app.cli.add_command('hello', hello, description='Say hello')
+        """
         self.commands[name] = Command(run, description, hidden)
 
     def command(
         self, name: str, *, description: str = '', hidden: bool = False
     ) -> Callable[[CommandFunction], CommandFunction]:
-        """Add a command with a decorator."""
+        """Add a command with a decorator.
+
+        >>> @app.cli.command('hello', description='Say hello')
+        ... async def hello(app, args):
+        ...     print('Hello World!')
+        """
 
         def decorator(fn: CommandFunction) -> CommandFunction:
             self.add_command(name, fn, description=description, hidden=hidden)
@@ -65,13 +88,19 @@ class CLI:
         return decorator
 
     def run(self, args: list[str] | None = None) -> None:
-        """Run the command line interface, arguments default to `sys.argv`."""
+        """Run the command line interface, arguments default to `sys.argv`.
+
+        >>> app.cli.run(['routes'])
+        """
         setup_logging()
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(self.start(sys.argv[1:] if args is None else args))
 
     async def start(self, args: list[str]) -> None:
-        """Run a command."""
+        """Run a command.
+
+        >>> await app.cli.start(['get', '/'])
+        """
         app = self.app
         if await app.hooks.command_before(app, args) is True:
             return await app.hooks.command_after(app, args)

@@ -19,8 +19,9 @@ description = 'Perform HTTP request'
 
 
 async def run(app: 'App | None', args: list[str]) -> None:
-    """Perform a request, relative URLs go to the application, and print the response or extract parts of it with a
-    CSS selector or JSON Pointer. Without an application, URLs without a scheme default to HTTPS.
+    """Perform a request and print the response, or parts of it extracted with a CSS selector or JSON Pointer.
+
+    Relative URLs go to the application. Without an application, URLs without a scheme default to HTTPS.
 
     Examples::
 

@@ -14,12 +14,19 @@ from markupsafe import Markup as Markup  # Single import point for every module,
 class HTTPError(Exception):
     """Exception that results in a specific HTTP status code.
 
+    The message defaults to the standard reason phrase, and is only shown to clients in development mode.
+
     >>> raise HTTPError(400, 'Invalid input')
     """
 
     def __init__(self, status: int, message: str | None = None) -> None:
         super().__init__(message if message is not None else status_message(status))
         self.status = status
+        """HTTP status code.
+
+        >>> HTTPError(404).status
+        404
+        """
 
 
 def status_message(status: int) -> str:
@@ -50,8 +57,10 @@ def content_disposition(filename: str) -> str:
 
 
 def escape_path(value: str, *, slash: bool = False) -> str:
-    """Escape text for use in a URL path, so characters like "?", "#" or "%" cannot change the meaning of the URL.
-    Slashes are only preserved with `slash`."""
+    """Escape text for use in a URL path.
+
+    Characters like "?", "#" or "%" cannot change the meaning of the URL. Slashes are only preserved with `slash`.
+    """
     # These are also allowed in path segments (RFC 3986, section 3.3)
     return quote(value, safe="!$&'()*+,;=:@" + ('/' if slash else ''))
 

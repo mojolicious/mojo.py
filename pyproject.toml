@@ -83,7 +83,7 @@ target-version = "py312"
 quote-style = "single"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "D205", "D209", "D301", "D401", "D403"]
 
 [tool.ruff.lint.isort]
 # Helpers and fixtures shared by tests

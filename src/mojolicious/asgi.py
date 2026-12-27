@@ -244,7 +244,8 @@ class _Inbox:
     Request body chunks the watcher receives are kept for the body, in a temporary file once there are more than
     `BODY_BUFFER_LIMIT` bytes (like Perl's Mojo::Asset::File), so the watcher never stops receiving and always notices
     disconnects. More than `limit()` bytes are not kept, and reading the body then fails with `413`. Reading also fails
-    if the client disconnects before the body is complete, so actions never mistake a partial body for a whole one."""
+    if the client disconnects before the body is complete, so actions never mistake a partial body for a whole one.
+    """
 
     def __init__(self, receive: Receive) -> None:
         self.disconnected = False
@@ -343,18 +344,25 @@ class _Inbox:
 
 
 class Lifespan:
-    """Drive the lifespan protocol of an ASGI application, like ASGI servers do, used for mounted applications, and to
-    start Mojolicious applications mounted into other frameworks.
+    """Drive the lifespan protocol of an ASGI application, like ASGI servers do.
+
+    Used for mounted applications, and to start Mojolicious applications mounted into other frameworks. Applications
+    that do not support the protocol, by returning or raising right away, or by sending anything else, are just not
+    started and stopped.
 
     >>> mojo = Lifespan(app)
     >>> await mojo.start()
     >>> await mojo.stop()
-
-    State the application stores during startup is available as `state`. Applications that do not support the
-    protocol, by returning or raising right away, or by sending anything else, are just not started and stopped."""
+    """
 
     def __init__(self, app: ASGIApp, log: logging.Logger | None = None) -> None:
         self.state: dict[str, Any] = {}
+        """State the application has stored during startup.
+
+        >>> await mojo.start()
+        >>> database = mojo.state.get('database')
+        """
+
         self._app = app
         self._log = log if log is not None else logging.getLogger('mojolicious')
         self._inbox: asyncio.Queue[Message] = asyncio.Queue()
@@ -362,7 +370,12 @@ class Lifespan:
         self._task: asyncio.Future[None] | None = None
 
     async def start(self) -> None:
-        """Send the `lifespan.startup` event and wait for the application to be started."""
+        """Send the `lifespan.startup` event and wait for the application to be started.
+
+        Raises `RuntimeError` if it failed.
+
+        >>> await mojo.start()
+        """
         # Fresh for every start, applications can be started again later, even in a different event loop (like tests)
         self.state = {}
         self._inbox, self._outbox = asyncio.Queue(), asyncio.Queue()
@@ -372,7 +385,12 @@ class Lifespan:
             self._task = None
 
     async def stop(self) -> None:
-        """Send the `lifespan.shutdown` event and wait for the application to be stopped."""
+        """Send the `lifespan.shutdown` event and wait for the application to be stopped.
+
+        Raises `RuntimeError` if it failed.
+
+        >>> await mojo.stop()
+        """
         if (task := self._task) is None:
             return
         self._task = None

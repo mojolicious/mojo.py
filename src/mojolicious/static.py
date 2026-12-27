@@ -27,17 +27,39 @@ class Static:
     """
 
     asset_dir: str = 'assets'
+    """Directory for assets, relative to the public directories.
+
+    >>> app.static.asset_dir = 'dist'
+    """
+
     prefix: str = '/static'
+    """Prefix for the URLs of all static files.
+
+    >>> app.static.prefix = '/public'
+    """
+
     public_paths: list[Path] = field(default_factory=lambda: [Path(__file__).parent / 'resources' / 'public'])
+    """Directories to serve static files from, the first one has the highest precedence.
+
+    >>> app.static.public_paths.append(app.home / 'more_files')
+    """
+
     _assets: dict[str, str] = field(default_factory=dict[str, str], init=False, repr=False)
 
     def asset_path(self, path: str) -> str:
-        """Get the path for an asset, which might have a checksum in its file name."""
+        """Get the path for an asset, which might have a checksum in its file name.
+
+        >>> app.static.asset_path('/app.js')
+        '/static/assets/app.js'
+        """
         path = '/' + path.lstrip('/')
         return f'{self.prefix}/{self.asset_dir}{self._assets.get(path, path)}'
 
     async def dispatch(self, ctx: 'Context') -> bool:
-        """Serve a static file for the request if one exists."""
+        """Serve a static file for the request, returns `False` if there is none.
+
+        >>> served = await app.static.dispatch(ctx)
+        """
         req = ctx.req
         if req.method not in ('GET', 'HEAD') or not req.path.startswith(self.prefix + '/'):
             return False
@@ -60,11 +82,19 @@ class Static:
         return False
 
     def file_path(self, path: str) -> str:
-        """Get the path for a static file."""
+        """Get the path for a static file.
+
+        >>> app.static.file_path('/images/logo.png')
+        '/static/images/logo.png'
+        """
         return self.prefix + '/' + path.lstrip('/')
 
     def is_fresh(self, ctx: 'Context', *, etag: str | None = None, last_modified: datetime | None = None) -> bool:
-        """Set `ETag` and `Last-Modified` headers and check if the client already has a fresh copy of the resource."""
+        """Set `ETag` and `Last-Modified` headers and check if the client already has a fresh copy of the resource.
+
+        >>> if app.static.is_fresh(ctx, etag='abc'):
+        ...     await ctx.res.status(304).send()
+        """
         req, res = ctx.req, ctx.res
         # Naive values are local time, and must be comparable with the time zone aware request header
         if last_modified is not None:
@@ -96,7 +126,10 @@ class Static:
         return False
 
     async def serve_file(self, ctx: 'Context', file: Path) -> None:
-        """Serve a file."""
+        """Serve a file.
+
+        >>> await app.static.serve_file(ctx, app.home / 'files' / 'report.pdf')
+        """
         app, res = ctx.app, ctx.res
         if await app.hooks.run_hook('static:before', ctx, file) is True:
             return
@@ -131,7 +164,10 @@ class Static:
         await res.send(_read_file(file, start, end - start + 1))
 
     def warmup(self) -> None:
-        """Index assets with checksums in their names, usually called automatically."""
+        """Index assets with checksums in their names, usually called automatically.
+
+        >>> app.static.warmup()
+        """
         self._assets = {}
         for public in self.public_paths:
             assets = public / self.asset_dir

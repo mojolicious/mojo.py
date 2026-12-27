@@ -27,9 +27,11 @@ CERTS = Path(__file__).parent.parent / 'resources' / 'certs'
 
 @dataclass(slots=True, frozen=True)
 class Listen:
-    """Location to listen on, like `http://*:3000`, `https://127.0.0.1:443?cert=a.crt&key=a.key`,
-    `http+unix:///tmp/app.sock` or `http://*?fd=3`. Client certificates can be required with
-    `https://*:443?ca=ca.crt&verify=1`."""
+    """Location to listen on.
+
+    Can be a location like `http://*:3000`, `https://127.0.0.1:443?cert=a.crt&key=a.key`, `http+unix:///tmp/app.sock` or
+    `http://*?fd=3`. Client certificates can be required with `https://*:443?ca=ca.crt&verify=1`.
+    """
 
     host: str = '0.0.0.0'
     port: int = 3000
@@ -91,7 +93,7 @@ class Listen:
         return sock
 
     def tls_settings(self) -> dict[str, Any]:
-        """uvicorn settings for TLS."""
+        """Get uvicorn settings for TLS."""
         if not self.tls:
             return {}
         settings: dict[str, Any] = {'ssl_certfile': self.cert, 'ssl_keyfile': self.key, 'ssl_ca_certs': self.ca}

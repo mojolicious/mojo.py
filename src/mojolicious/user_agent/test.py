@@ -46,8 +46,10 @@ class TestServer:
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result()
 
     def start(self) -> None:
-        """Start the application and the server, errors from `app:start` and `server:start` hooks are raised as
-        they are."""
+        """Start the application and the server.
+
+        Errors from `app:start` and `server:start` hooks are raised as they are.
+        """
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         self.port = sock.getsockname()[1]
@@ -74,8 +76,10 @@ class TestServer:
             raise
 
     def stop(self) -> None:
-        """Stop the server and the application, errors from `server:stop` and `app:stop` hooks are raised as they
-        are."""
+        """Stop the server and the application.
+
+        Errors from `server:stop` and `app:stop` hooks are raised as they are.
+        """
         if self._server is None or self._serve_task is None:
             return
         self._server.should_exit = True
@@ -117,8 +121,9 @@ async def _wait_stopped(task: asyncio.Task[None]) -> None:
 
 
 class TestUserAgent:
-    """Test an application with chainable assertions, requests are made to a real web server running the
-    application on a random port.
+    """Test an application with chainable assertions.
+
+    Requests are made to a real web server running the application on a random port.
 
     >>> t = TestUserAgent(app)
     >>> t.get_ok('/').status_is(200).text_like('h1', r'Hello')
@@ -133,9 +138,31 @@ class TestUserAgent:
         self._exception_format = app.exception_format
         app.exception_format = 'txt'
         self.app = app
+        """Application that is being tested.
+
+        >>> t.app.config['name'] = 'Test'
+        """
+
         self.body = b''
+        """Body of the last response, empty for Server-Sent Events.
+
+        >>> size = len(t.body)
+        """
+
         self.message: Any = None
+        """Last WebSocket message received with `message_ok`.
+
+        >>> t.websocket_ok('/echo').send_ok('hi').message_ok()
+        >>> message = t.message
+        """
+
         self.sse: SSEEvent | None = None
+        """Last Server-Sent Event received with `sse_ok`.
+
+        >>> t.get_sse_ok('/events').sse_ok()
+        >>> event_id = t.sse.id
+        """
+
         self._dom: DOM | None = None
         self._res: UserAgentResponse | None = None
         self._server = TestServer(app)
@@ -165,19 +192,28 @@ class TestUserAgent:
 
     @property
     def res(self) -> UserAgentResponse:
-        """Response of the last request."""
+        """Response of the last request.
+
+        >>> location = t.get_ok('/old').res.get('Location')
+        """
         if self._res is None:
             raise AssertionError('No response yet')
         return self._res
 
     @property
     def ua(self) -> UserAgent:
-        """Underlying async user agent, it runs in the event loop of the test server."""
+        """Underlying async user agent, it runs in the event loop of the test server.
+
+        >>> t.ua.max_redirects = 10
+        """
         return self._ua
 
     @property
     def url(self) -> str:
-        """Base URL of the test server."""
+        """Base URL of the test server.
+
+        >>> url = f'{t.url}/index.html'
+        """
         return self._server.url
 
     def run[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
@@ -188,7 +224,10 @@ class TestUserAgent:
         return self._server.run(coroutine)
 
     def close(self) -> None:
-        """Close all connections and stop the test server."""
+        """Close all connections and stop the test server, done automatically by `with` blocks.
+
+        >>> t.close()
+        """
         if self._ws_task is not None:
             self._run(self._ws_task.stop())
             self._ws_task = None
@@ -201,150 +240,248 @@ class TestUserAgent:
     # Requests
 
     def delete_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `DELETE` request and check that it was successful."""
+        """Perform a `DELETE` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.delete_ok('/user/23').status_is(204)
+        """
         return self._request_ok('DELETE', url, options)
 
     def get_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `GET` request and check that it was successful."""
+        """Perform a `GET` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.get_ok('/').status_is(200)
+        >>> t.get_ok('/search', query={'q': 'mojo'}, headers={'Accept': 'text/html'}).status_is(200)
+        """
         return self._request_ok('GET', url, options)
 
     def head_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `HEAD` request and check that it was successful."""
+        """Perform a `HEAD` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.head_ok('/').status_is(200)
+        """
         return self._request_ok('HEAD', url, options)
 
     def options_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform an `OPTIONS` request and check that it was successful."""
+        """Perform an `OPTIONS` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.options_ok('/user/23').header_is('Allow', 'GET, POST')
+        """
         return self._request_ok('OPTIONS', url, options)
 
     def patch_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `PATCH` request and check that it was successful."""
+        """Perform a `PATCH` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.patch_ok('/user/23', json={'name': 'sri'}).status_is(200)
+        """
         return self._request_ok('PATCH', url, options)
 
     def post_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `POST` request and check that it was successful."""
+        """Perform a `POST` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.post_ok('/login', form={'user': 'sri', 'password': 's3cret'}).status_is(302)
+        >>> t.post_ok('/upload', files={'avatar': ('avatar.png', b'...')}).status_is(200)
+        """
         return self._request_ok('POST', url, options)
 
     def put_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `PUT` request and check that it was successful."""
+        """Perform a `PUT` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.put_ok('/user/23', json={'name': 'sri'}).status_is(200)
+        """
         return self._request_ok('PUT', url, options)
 
     def query_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `QUERY` request and check that it was successful."""
+        """Perform a `QUERY` request and check for transport errors, takes the same options as `ua.request()`.
+
+        >>> t.query_ok('/users', json={'name': 'sri'}).status_is(200)
+        """
         return self._request_ok('QUERY', url, options)
 
     # Status and headers
 
     def header_exists(self, name: str) -> 'TestUserAgent':
-        """Check that a response header exists."""
+        """Check that a response header exists.
+
+        >>> t.get_ok('/').header_exists('ETag')
+        """
         assert name in self.res.headers, f'header "{name}" exists'
         return self
 
     def header_exists_not(self, name: str) -> 'TestUserAgent':
-        """Check that a response header does not exist."""
+        """Check that a response header does not exist.
+
+        >>> t.get_ok('/').header_exists_not('Set-Cookie')
+        """
         assert name not in self.res.headers, f'no "{name}" header'
         return self
 
     def header_is(self, name: str, value: str) -> 'TestUserAgent':
-        """Check a response header for exact match."""
+        """Check a response header for exact match.
+
+        >>> t.get_ok('/').header_is('Cache-Control', 'no-cache')
+        """
         assert self.res.get(name) == value, f'{name}: {value}'
         return self
 
     def header_isnt(self, name: str, value: str) -> 'TestUserAgent':
-        """Opposite of `header_is`."""
+        """Opposite of `header_is`.
+
+        >>> t.get_ok('/').header_isnt('Cache-Control', 'no-cache')
+        """
         assert self.res.get(name) != value, f'not {name}: {value}'
         return self
 
     def header_like(self, name: str, pattern: str) -> 'TestUserAgent':
-        """Check a response header for a regular expression match."""
+        r"""Check a response header for a regular expression match.
+
+        >>> t.get_ok('/').header_like('Cache-Control', r'max-age=\d+')
+        """
         assert re.search(pattern, self.res.get(name) or '') is not None, f'{name} is similar'
         return self
 
     def status_is(self, status: int) -> 'TestUserAgent':
-        """Check the response status code."""
+        """Check the response status code.
+
+        >>> t.get_ok('/').status_is(200)
+        """
         assert self.res.status == status, f'{status} {self.res.status_message}'
         return self
 
     def type_is(self, value: str) -> 'TestUserAgent':
-        """Check the `Content-Type` header for exact match."""
+        """Check the `Content-Type` header for exact match.
+
+        >>> t.get_ok('/').type_is('text/html; charset=utf-8')
+        """
         return self.header_is('Content-Type', value)
 
     def type_like(self, pattern: str) -> 'TestUserAgent':
-        """Check the `Content-Type` header for a regular expression match."""
+        """Check the `Content-Type` header for a regular expression match.
+
+        >>> t.get_ok('/').type_like(r'^text/html')
+        """
         return self.header_like('Content-Type', pattern)
 
     def header_unlike(self, name: str, pattern: str) -> 'TestUserAgent':
-        """Opposite of `header_like`."""
+        r"""Opposite of `header_like`.
+
+        >>> t.get_ok('/').header_unlike('Cache-Control', r'max-age=\d+')
+        """
         assert re.search(pattern, self.res.get(name) or '') is None, f'{name} is not similar'
         return self
 
     def status_isnt(self, status: int) -> 'TestUserAgent':
-        """Opposite of `status_is`."""
+        """Opposite of `status_is`.
+
+        >>> t.get_ok('/').status_isnt(500)
+        """
         assert self.res.status != status, f'not {status}'
         return self
 
     def type_isnt(self, value: str) -> 'TestUserAgent':
-        """Opposite of `type_is`."""
+        """Opposite of `type_is`.
+
+        >>> t.get_ok('/').type_isnt('text/plain')
+        """
         return self.header_isnt('Content-Type', value)
 
     def type_unlike(self, pattern: str) -> 'TestUserAgent':
-        """Opposite of `type_like`."""
+        """Opposite of `type_like`.
+
+        >>> t.get_ok('/').type_unlike(r'json')
+        """
         return self.header_unlike('Content-Type', pattern)
 
     # Body
 
     def body_is(self, value: str | bytes) -> 'TestUserAgent':
-        """Check the response body for exact match."""
+        """Check the response body for exact match.
+
+        >>> t.get_ok('/').body_is('Hello World!')
+        >>> t.get_ok('/logo.gif').body_is(b'GIF89a')
+        """
         assert self._body_value(value) == value, 'exact match for body'
         return self
 
     def body_isnt(self, value: str | bytes) -> 'TestUserAgent':
-        """Opposite of `body_is`."""
+        """Opposite of `body_is`.
+
+        >>> t.get_ok('/').body_isnt('Bye World!')
+        """
         assert self._body_value(value) != value, 'no match for body'
         return self
 
     def body_like(self, pattern: str) -> 'TestUserAgent':
-        """Check the response body for a regular expression match."""
+        r"""Check the response body for a regular expression match.
+
+        >>> t.get_ok('/').body_like(r'Hello \w+')
+        """
         assert re.search(pattern, self.body.decode(errors='replace')) is not None, 'body is similar'
         return self
 
     def body_unlike(self, pattern: str) -> 'TestUserAgent':
-        """Opposite of `body_like`."""
+        """Opposite of `body_like`.
+
+        >>> t.get_ok('/').body_unlike(r'secret')
+        """
         assert re.search(pattern, self.body.decode(errors='replace')) is None, 'body is not similar'
         return self
 
     def json_has(self, pointer: str) -> 'TestUserAgent':
-        """Check if the JSON response contains a value that can be identified with a JSON Pointer."""
+        """Check if the JSON response contains a value that can be identified with a JSON Pointer.
+
+        >>> t.get_ok('/users.json').json_has('/0/name')
+        """
         assert json_pointer(json.loads(self.body), pointer)[0], f'has value for JSON Pointer "{pointer}"'
         return self
 
     def json_is(self, value: Any, pointer: str = '') -> 'TestUserAgent':
-        """Check the value extracted from the JSON response with a JSON Pointer, which defaults to the root."""
+        """Check the value extracted from the JSON response with a JSON Pointer, which defaults to the root.
+
+        >>> t.get_ok('/user.json').json_is({'name': 'sri', 'roles': ['admin']})
+        >>> t.get_ok('/user.json').json_is('admin', '/roles/0')
+        """
         assert json_pointer(json.loads(self.body), pointer)[1] == value, f'exact match for JSON Pointer "{pointer}"'
         return self
 
     def yaml_has(self, pointer: str) -> 'TestUserAgent':
-        """Check if the YAML response contains a value that can be identified with a JSON Pointer."""
+        """Check if the YAML response contains a value that can be identified with a JSON Pointer.
+
+        >>> t.get_ok('/users.yaml').yaml_has('/0/name')
+        """
         assert json_pointer(yaml_load(self.body), pointer)[0], f'has value for JSON Pointer "{pointer}"'
         return self
 
     def yaml_is(self, value: Any, pointer: str = '') -> 'TestUserAgent':
-        """Check the value extracted from the YAML response with a JSON Pointer, which defaults to the root."""
+        """Check the value extracted from the YAML response with a JSON Pointer, which defaults to the root.
+
+        >>> t.get_ok('/user.yaml').yaml_is({'name': 'sri', 'roles': ['admin']})
+        >>> t.get_ok('/user.yaml').yaml_is('admin', '/roles/0')
+        """
         assert json_pointer(yaml_load(self.body), pointer)[1] == value, f'exact match for JSON Pointer "{pointer}"'
         return self
 
     def json_hasnt(self, pointer: str) -> 'TestUserAgent':
-        """Opposite of `json_has`."""
+        """Opposite of `json_has`.
+
+        >>> t.get_ok('/user.json').json_hasnt('/password')
+        """
         assert not json_pointer(json.loads(self.body), pointer)[0], f'has no value for JSON Pointer "{pointer}"'
         return self
 
     def json_like(self, pattern: str, pointer: str = '') -> 'TestUserAgent':
-        """Check the value extracted from the JSON response with a JSON Pointer for a regular expression match."""
+        """Check the value extracted from the JSON response with a JSON Pointer for a regular expression match.
+
+        >>> t.get_ok('/user.json').json_like(r'^s', '/name')
+        """
         value = json_pointer(json.loads(self.body), pointer)[1]
         assert re.search(pattern, str(value)) is not None, f'similar match for JSON Pointer "{pointer}"'
         return self
 
     def json_unlike(self, pattern: str, pointer: str = '') -> 'TestUserAgent':
-        """Opposite of `json_like`."""
+        r"""Opposite of `json_like`.
+
+        >>> t.get_ok('/user.json').json_unlike(r'\d', '/name')
+        """
         value = json_pointer(json.loads(self.body), pointer)[1]
         assert re.search(pattern, str(value)) is None, f'no similar match for JSON Pointer "{pointer}"'
         return self
@@ -352,69 +489,111 @@ class TestUserAgent:
     # HTML
 
     def attr_is(self, selector: str, name: str, value: str | None) -> 'TestUserAgent':
-        """Check an attribute of the first element matching the CSS selector for exact match."""
+        """Check an attribute of the first element matching the CSS selector for exact match.
+
+        Attributes that do not exist have the value `None`.
+
+        >>> t.get_ok('/').attr_is('img.logo', 'alt', 'Mojolicious')
+        """
         assert self._attr(selector, name) == value, f'exact match for {selector}'
         return self
 
     def element_exists(self, selector: str) -> 'TestUserAgent':
-        """Check that an element matching the CSS selector exists."""
+        """Check that an element matching the CSS selector exists.
+
+        >>> t.get_ok('/').element_exists('form input[name=user]')
+        """
         assert self._html().at(selector) is not None, f'element for selector "{selector}" exists'
         return self
 
     def element_exists_not(self, selector: str) -> 'TestUserAgent':
-        """Check that no element matching the CSS selector exists."""
+        """Check that no element matching the CSS selector exists.
+
+        >>> t.get_ok('/').element_exists_not('.error')
+        """
         assert self._html().at(selector) is None, f'no element for selector "{selector}"'
         return self
 
     def text_is(self, selector: str, value: str) -> 'TestUserAgent':
-        """Check the text content of the first element matching the CSS selector for exact match."""
+        """Check the text content of the first element matching the CSS selector for exact match.
+
+        >>> t.get_ok('/').text_is('div.main > h1', 'Welcome!')
+        """
         assert self._text(selector) == value, f'exact match for selector "{selector}"'
         return self
 
     def text_like(self, selector: str, pattern: str) -> 'TestUserAgent':
-        """Check the text content of the first element matching the CSS selector for a regular expression match."""
+        """Check the text content of the first element matching the CSS selector for a regular expression match.
+
+        >>> t.get_ok('/').text_like('div.main > h1', r'^Welcome')
+        """
         assert re.search(pattern, self._text(selector)) is not None, f'similar match for selector "{selector}"'
         return self
 
     def text_unlike(self, selector: str, pattern: str) -> 'TestUserAgent':
-        """Opposite of `text_like`."""
+        """Opposite of `text_like`.
+
+        >>> t.get_ok('/').text_unlike('title', r'Error')
+        """
         assert re.search(pattern, self._text(selector)) is None, f'no similar match for selector "{selector}"'
         return self
 
     def attr_isnt(self, selector: str, name: str, value: str | None) -> 'TestUserAgent':
-        """Opposite of `attr_is`."""
+        """Opposite of `attr_is`.
+
+        >>> t.get_ok('/').attr_isnt('img.logo', 'alt', '')
+        """
         assert self._attr(selector, name) != value, f'no match for {selector}'
         return self
 
     def attr_like(self, selector: str, name: str, pattern: str) -> 'TestUserAgent':
-        """Check an attribute of the first element matching the CSS selector for a regular expression match."""
+        r"""Check an attribute of the first element matching the CSS selector for a regular expression match.
+
+        >>> t.get_ok('/').attr_like('img.logo', 'src', r'\.png$')
+        """
         assert re.search(pattern, self._attr(selector, name) or '') is not None, f'similar match for {selector}'
         return self
 
     def attr_unlike(self, selector: str, name: str, pattern: str) -> 'TestUserAgent':
-        """Opposite of `attr_like`."""
+        r"""Opposite of `attr_like`.
+
+        >>> t.get_ok('/').attr_unlike('img.logo', 'src', r'\.gif$')
+        """
         assert re.search(pattern, self._attr(selector, name) or '') is None, f'no similar match for {selector}'
         return self
 
     def element_count_is(self, selector: str, count: int) -> 'TestUserAgent':
-        """Check the number of elements matching the CSS selector."""
+        """Check the number of elements matching the CSS selector.
+
+        >>> t.get_ok('/').element_count_is('ul.menu > li', 3)
+        """
         assert len(self._html().find(selector)) == count, f'element count for selector "{selector}"'
         return self
 
     def text_isnt(self, selector: str, value: str) -> 'TestUserAgent':
-        """Opposite of `text_is`."""
+        """Opposite of `text_is`.
+
+        >>> t.get_ok('/').text_isnt('title', 'Error')
+        """
         assert self._text(selector) != value, f'no match for selector "{selector}"'
         return self
 
     # WebSocket
 
     def close_ok(self, code: int = 1000, reason: str = '') -> 'TestUserAgent':
-        """Close the WebSocket connection."""
+        """Close the WebSocket connection.
+
+        >>> t.websocket_ok('/echo').close_ok()
+        >>> t.websocket_ok('/echo').close_ok(1001, 'Going away')
+        """
         self._run(self._websocket().close(code, reason))
         return self
 
     def closed_ok(self, code: int) -> 'TestUserAgent':
-        """Wait for the WebSocket connection to be closed by the server and check the status code."""
+        """Wait for the WebSocket connection to be closed by the server and check the status code.
+
+        >>> t.websocket_ok('/echo').send_ok('close').closed_ok(1000)
+        """
         ws = self._websocket()
         try:
             while True:
@@ -424,17 +603,26 @@ class TestUserAgent:
         return self
 
     def message_is(self, value: Any) -> 'TestUserAgent':
-        """Check the last WebSocket message for exact match."""
+        """Check the last WebSocket message for exact match.
+
+        >>> t.websocket_ok('/echo').send_ok('hi').message_ok().message_is('echo: hi')
+        """
         assert self.message == value, 'exact match for message'
         return self
 
     def message_like(self, pattern: str) -> 'TestUserAgent':
-        """Check the last WebSocket message for a regular expression match."""
+        """Check the last WebSocket message for a regular expression match.
+
+        >>> t.message_ok().message_like(r'^echo')
+        """
         assert isinstance(self.message, str) and re.search(pattern, self.message), 'message is similar'
         return self
 
     def message_ok(self) -> 'TestUserAgent':
-        """Wait for the next WebSocket message to arrive."""
+        r"""Wait for the next WebSocket message to arrive.
+
+        >>> t.websocket_ok('/time').message_ok().message_like(r'\d+')
+        """
         try:
             self.message = self._run(self._websocket().receive())
         except WebSocketClosed as error:
@@ -442,12 +630,22 @@ class TestUserAgent:
         return self
 
     def send_ok(self, message: Any) -> 'TestUserAgent':
-        """Send a WebSocket message."""
+        """Send a WebSocket message.
+
+        >>> t.websocket_ok('/echo').send_ok('hi')
+        >>> t.websocket_ok('/echo.json', json=True).send_ok({'test': [1, 2, 3]})
+        """
         self._run(self._websocket().send(message))
         return self
 
     def websocket_ok(self, url: str, **options: Unpack[WebSocketKwargs]) -> 'TestUserAgent':
-        """Open a WebSocket connection and check that the handshake was successful."""
+        """Open a WebSocket connection and check that the handshake was successful.
+
+        Takes the same options as `ua.websocket()`.
+
+        >>> t.websocket_ok('/echo')
+        >>> t.websocket_ok('/chat', protocols=['v1.chat'], headers={'X-Room': 'mojo'})
+        """
         if self._ws_task is not None:
             self._run(self._ws_task.stop())
         self._ws_task = _WebSocketTask(self._ua.websocket(self._ws_url(url), **options))
@@ -455,112 +653,179 @@ class TestUserAgent:
         return self
 
     def json_message_has(self, pointer: str) -> 'TestUserAgent':
-        """Check if the last WebSocket message is JSON and contains a value that can be identified with a JSON
-        Pointer."""
+        """Check if the last JSON WebSocket message contains a value identified with a JSON Pointer.
+
+        >>> t.message_ok().json_message_has('/user/name')
+        """
         assert json_pointer(self._json_message(), pointer)[0], f'has value for JSON Pointer "{pointer}"'
         return self
 
     def json_message_hasnt(self, pointer: str) -> 'TestUserAgent':
-        """Opposite of `json_message_has`."""
+        """Opposite of `json_message_has`.
+
+        >>> t.message_ok().json_message_hasnt('/user/password')
+        """
         assert not json_pointer(self._json_message(), pointer)[0], f'has no value for JSON Pointer "{pointer}"'
         return self
 
     def json_message_is(self, value: Any, pointer: str = '') -> 'TestUserAgent':
-        """Check the value extracted from the last JSON WebSocket message with a JSON Pointer."""
+        """Check the value extracted from the last JSON WebSocket message with a JSON Pointer.
+
+        >>> t.message_ok().json_message_is({'user': {'name': 'sri'}})
+        >>> t.message_ok().json_message_is('sri', '/user/name')
+        """
         assert json_pointer(self._json_message(), pointer)[1] == value, f'exact match for JSON Pointer "{pointer}"'
         return self
 
     def json_message_like(self, pattern: str, pointer: str = '') -> 'TestUserAgent':
-        """Check the value extracted from the last JSON WebSocket message for a regular expression match."""
+        """Check the value extracted from the last JSON WebSocket message for a regular expression match.
+
+        >>> t.message_ok().json_message_like(r'^s', '/user/name')
+        """
         value = json_pointer(self._json_message(), pointer)[1]
         assert re.search(pattern, str(value)) is not None, f'similar match for JSON Pointer "{pointer}"'
         return self
 
     def json_message_unlike(self, pattern: str, pointer: str = '') -> 'TestUserAgent':
-        """Opposite of `json_message_like`."""
+        r"""Opposite of `json_message_like`.
+
+        >>> t.message_ok().json_message_unlike(r'\d', '/user/name')
+        """
         value = json_pointer(self._json_message(), pointer)[1]
         assert re.search(pattern, str(value)) is None, f'no similar match for JSON Pointer "{pointer}"'
         return self
 
     def message_isnt(self, value: Any) -> 'TestUserAgent':
-        """Opposite of `message_is`."""
+        """Opposite of `message_is`.
+
+        >>> t.message_ok().message_isnt('Bye!')
+        """
         assert self.message != value, 'no match for message'
         return self
 
     def message_unlike(self, pattern: str) -> 'TestUserAgent':
-        """Opposite of `message_like`."""
+        """Opposite of `message_like`.
+
+        >>> t.message_ok().message_unlike(r'error')
+        """
         assert not (isinstance(self.message, str) and re.search(pattern, self.message)), 'message is not similar'
         return self
 
     # Server-Sent Events
 
     def get_sse_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `GET` request for Server-Sent Events and check that it was successful."""
+        """Perform a `GET` request for Server-Sent Events and check for transport errors.
+
+        Takes the same options as `ua.request()`.
+
+        >>> t.get_sse_ok('/events').status_is(200).sse_ok().sse_text_is('Hello!')
+        """
         return self._request_ok('GET', url, {**options, 'stream': True})
 
     def post_sse_ok(self, url: str, **options: Unpack[RequestKwargs]) -> 'TestUserAgent':
-        """Perform a `POST` request for Server-Sent Events and check that it was successful."""
+        """Perform a `POST` request for Server-Sent Events and check for transport errors.
+
+        Takes the same options as `ua.request()`.
+
+        >>> t.post_sse_ok('/events', json={'topic': 'news'}).status_is(200).sse_ok()
+        """
         return self._request_ok('POST', url, {**options, 'stream': True})
 
     def sse_finish_ok(self) -> 'TestUserAgent':
-        """Close the Server-Sent Events connection."""
+        """Close the Server-Sent Events connection.
+
+        >>> t.get_sse_ok('/events').sse_ok().sse_finish_ok()
+        """
         self._run(self.res.close())
         return self
 
     def sse_finished_ok(self) -> 'TestUserAgent':
-        """Wait for the server to finish the Server-Sent Events stream."""
+        """Wait for the server to finish the Server-Sent Events stream.
+
+        >>> t.get_sse_ok('/events').sse_ok().sse_finished_ok()
+        """
         events = self._sse_iterator()
         assert self._run(_next(events)) is None, 'event stream finished'
         return self
 
     def sse_id_is(self, value: str | None) -> 'TestUserAgent':
-        """Check the id of the last event for exact match."""
+        """Check the id of the last event for exact match.
+
+        >>> t.sse_ok().sse_id_is('23')
+        """
         assert self.sse is not None and self.sse.id == value, 'exact match for event id'
         return self
 
     def sse_id_isnt(self, value: str | None) -> 'TestUserAgent':
-        """Opposite of `sse_id_is`."""
+        """Opposite of `sse_id_is`.
+
+        >>> t.sse_ok().sse_id_isnt('24')
+        """
         assert self.sse is not None and self.sse.id != value, 'no match for event id'
         return self
 
     def sse_ok(self) -> 'TestUserAgent':
-        """Wait for the next Server-Sent Event to arrive."""
+        """Wait for the next Server-Sent Event to arrive.
+
+        >>> t.get_sse_ok('/events').sse_ok().sse_type_is('message')
+        """
         self.sse = self._run(_next(self._sse_iterator()))
         assert self.sse is not None, 'event received'
         return self
 
     def sse_text_is(self, value: str) -> 'TestUserAgent':
-        """Check the text of the last event for exact match."""
+        """Check the text of the last event for exact match.
+
+        >>> t.sse_ok().sse_text_is('Hello World!')
+        """
         assert self.sse is not None and self.sse.text == value, 'exact match for event text'
         return self
 
     def sse_text_isnt(self, value: str) -> 'TestUserAgent':
-        """Opposite of `sse_text_is`."""
+        """Opposite of `sse_text_is`.
+
+        >>> t.sse_ok().sse_text_isnt('Bye World!')
+        """
         assert self.sse is not None and self.sse.text != value, 'no match for event text'
         return self
 
     def sse_text_like(self, pattern: str) -> 'TestUserAgent':
-        """Check the text of the last event for a regular expression match."""
+        """Check the text of the last event for a regular expression match.
+
+        >>> t.sse_ok().sse_text_like(r'^Hello')
+        """
         assert self.sse is not None and re.search(pattern, self.sse.text) is not None, 'event text is similar'
         return self
 
     def sse_text_unlike(self, pattern: str) -> 'TestUserAgent':
-        """Opposite of `sse_text_like`."""
+        """Opposite of `sse_text_like`.
+
+        >>> t.sse_ok().sse_text_unlike(r'error')
+        """
         assert self.sse is not None and re.search(pattern, self.sse.text) is None, 'event text is not similar'
         return self
 
     def sse_type_is(self, value: str) -> 'TestUserAgent':
-        """Check the type of the last event for exact match."""
+        """Check the type of the last event for exact match.
+
+        >>> t.sse_ok().sse_type_is('greeting')
+        """
         assert self.sse is not None and self.sse.type == value, 'exact match for event type'
         return self
 
     def sse_type_isnt(self, value: str) -> 'TestUserAgent':
-        """Opposite of `sse_type_is`."""
+        """Opposite of `sse_type_is`.
+
+        >>> t.sse_ok().sse_type_isnt('error')
+        """
         assert self.sse is not None and self.sse.type != value, 'no match for event type'
         return self
 
     def reset_session(self) -> 'TestUserAgent':
-        """Forget all cookies, to start a new session."""
+        """Forget all cookies, to start a new session.
+
+        >>> t.reset_session().get_ok('/account').status_is(401)
+        """
         self._ua.clear_cookies()
         return self
 

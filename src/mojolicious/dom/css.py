@@ -70,7 +70,7 @@ type _SelectorList = list[_Complex]
 class Selector:
     """Compiled CSS selector.
 
-    >>> Selector('div > p.intro').first(tree)
+    >>> Selector('div > p.intro').first(parse('<div><p class="intro">Hello</p></div>', False))
     """
 
     def __init__(self, selector: str, namespaces: dict[str, str] | None = None) -> None:
@@ -106,11 +106,13 @@ class _Nearest:
 
 
 class _Cache:
-    """Sibling positions and the results of combinators, collected once for the duration of a selection, so selectors
-    like "p + p", ":nth-child()", ":not(div p)" or ":has(p)" do not have to collect them again for every element (which
-    would be quadratic).
+    """Sibling positions and the results of combinators, collected once for the duration of a selection.
 
-    The keys are ids, because neither the tree nor the compiled selector can change or go away during a selection."""
+    Selectors like "p + p", ":nth-child()", ":not(div p)" or ":has(p)" do not have to collect them again for every
+    element (which would be quadratic).
+
+    The keys are ids, because neither the tree nor the compiled selector can change or go away during a selection.
+    """
 
     def __init__(self) -> None:
         self.ancestors: dict[tuple[int, int, int, int], bool] = {}
@@ -121,8 +123,10 @@ class _Cache:
         self._siblings: dict[tuple[int, bool], dict[str | None, tuple[list[ElementNode], dict[int, int]]]] = {}
 
     def position(self, node: ElementNode, of_type: bool = False) -> tuple[list[ElementNode], int]:
-        """Get the sibling elements (including the node itself), optionally of the same type, and the index of the
-        node."""
+        """Get the sibling elements, optionally of the same type, and the index of the node.
+
+        The node itself is included.
+        """
         if (parent := node.parent) is None:
             return [node], 0
         key = (id(parent), of_type)

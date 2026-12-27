@@ -39,20 +39,48 @@ _WITH_JAR = 'mojo.with_jar'
 
 @dataclass
 class RequestOptions:
-    """Options for a single request, can be modified by `request` hooks."""
+    """Options for a single request, can be modified by `request` hooks.
+
+    >>> async def add_token(ua, options):
+    ...     options.headers['Authorization'] = 'Bearer s3cret'
+    >>> ua.add_hook('request', add_token)
+    """
 
     method: str
+    """Request method."""
+
     url: str
+    """URL, relative ones are resolved with the base URL of the user agent."""
+
     headers: dict[str, str] = field(default_factory=dict[str, str])
+    """Request headers."""
+
     query: Query | None = None
+    """Query parameters."""
+
     body: bytes | AsyncIterable[bytes] | None = None
+    """Request body, iterables are streamed."""
+
     json: Any = UNSET
+    """Data to send as JSON."""
+
     yaml: Any = UNSET
+    """Data to send as YAML."""
+
     form: Query | None = None
+    """Form parameters."""
+
     files: Mapping[str, FileUpload] | None = None
+    """Files to upload, together with the form parameters."""
+
     auth: str | None = None
+    """Basic authentication credentials, with username and password separated by a colon."""
+
     stream: bool = False
+    """Read the response body lazily."""
+
     with_jar: bool = True
+    """Use the cookie jar."""
 
 
 class RequestKwargs(TypedDict, total=False):
@@ -83,15 +111,33 @@ class WebSocketKwargs(TypedDict, total=False):
 
 @dataclass
 class WebSocketOptions:
-    """Options for a WebSocket connection, can be modified by `websocket` hooks."""
+    """Options for a WebSocket connection, can be modified by `websocket` hooks.
+
+    >>> async def add_protocol(ua, options):
+    ...     options.protocols.append('v1.chat')
+    >>> ua.add_hook('websocket', add_protocol)
+    """
 
     url: str
+    """URL, relative ones are resolved with the base URL of the user agent."""
+
     headers: dict[str, str] = field(default_factory=dict[str, str])
+    """Handshake headers."""
+
     query: Query | None = None
+    """Query parameters."""
+
     json: bool = False
+    """Encode and decode messages as JSON automatically."""
+
     protocols: list[str] = field(default_factory=list[str])
+    """Subprotocols to offer."""
+
     auth: str | None = None
+    """Basic authentication credentials, with username and password separated by a colon."""
+
     with_jar: bool = True
+    """Use the cookie jar."""
 
 
 class UserAgent:
@@ -100,6 +146,13 @@ class UserAgent:
     >>> async with UserAgent() as ua:
     ...     res = await ua.get('https://mojolicious.org')
     ...     print((await res.html()).at('title').text())
+
+    Connections are configured with keyword arguments.
+
+    >>> ua = UserAgent(base_url='https://example.com', connect_timeout=3, timeout=20)
+    >>> ua = UserAgent(ca='/etc/tls/ca.crt', cert='/etc/tls/client.crt', key='/etc/tls/client.key')
+    >>> ua = UserAgent(proxy='http://127.0.0.1:8080')
+    >>> ua = UserAgent(uds='/tmp/myapp.sock', base_url='http://localhost')
     """
 
     def __init__(
@@ -120,10 +173,29 @@ class UserAgent:
         uds: str | None = None,
     ) -> None:
         self.base_url = base_url
+        """Base URL relative URLs are resolved with."""
+
         self.hooks = Hooks(USER_AGENT_HOOKS)
+        """Registered hooks, see `add_hook()` for how to add one."""
+
         self.max_redirects = max_redirects
+        """Maximum number of redirects to follow, disabled by default.
+
+        >>> ua.max_redirects = 3
+        """
+
         self.max_response_size = max_response_size
+        """Maximum size of response bodies in bytes, defaults to 2GiB, use `None` for no limit.
+
+        >>> ua.max_response_size = 16 * 1024 * 1024
+        """
+
         self.name = name
+        """Value for the `User-Agent` header.
+
+        >>> ua.name = 'My Crawler 1.0'
+        """
+
         verify = _verify(ca, cert, key, insecure)
         transport = httpx2.AsyncHTTPTransport(uds=uds, verify=verify) if uds is not None else None
         self._client = httpx2.AsyncClient(
@@ -150,7 +222,10 @@ class UserAgent:
         await self.aclose()
 
     async def aclose(self) -> None:
-        """Close all connections."""
+        """Close all connections.
+
+        >>> await ua.aclose()
+        """
         await self._client.aclose()
 
     @overload
@@ -160,43 +235,79 @@ class UserAgent:
     def add_hook(self, name: Literal['websocket'], fn: Callable[['UserAgent', WebSocketOptions], Any]) -> None: ...
 
     def add_hook(self, name: UserAgentHook, fn: Callable[['UserAgent', Any], Any]) -> None:
-        """Add a `request` or `websocket` hook, it gets the user agent and the options, which it can modify."""
+        """Add a `request` or `websocket` hook, it gets the user agent and the options, which it can modify.
+
+        >>> async def add_token(ua, options):
+        ...     options.headers['Authorization'] = 'Bearer s3cret'
+        >>> ua.add_hook('request', add_token)
+        """
         self.hooks.add_hook(name, fn)
 
     def clear_cookies(self) -> None:
-        """Forget all cookies."""
+        """Forget all cookies.
+
+        >>> ua.clear_cookies()
+        """
         self._cookies.clear()
 
     async def delete(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `DELETE` request."""
+        """Perform a `DELETE` request, takes the same options as `request`.
+
+        >>> res = await ua.delete('https://example.com/user/23')
+        """
         return await self.request('DELETE', url, **options)
 
     async def get(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `GET` request."""
+        """Perform a `GET` request, takes the same options as `request`.
+
+        >>> res = await ua.get('https://example.com', headers={'Accept': '*/*'}, query={'q': 'mojo'})
+        >>> body = await res.text()
+        """
         return await self.request('GET', url, **options)
 
     async def head(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `HEAD` request."""
+        """Perform a `HEAD` request, takes the same options as `request`.
+
+        >>> res = await ua.head('https://example.com')
+        >>> size = res.get('Content-Length')
+        """
         return await self.request('HEAD', url, **options)
 
     async def options(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform an `OPTIONS` request."""
+        """Perform an `OPTIONS` request, takes the same options as `request`.
+
+        >>> res = await ua.options('https://example.com')
+        >>> methods = res.get('Allow')
+        """
         return await self.request('OPTIONS', url, **options)
 
     async def patch(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `PATCH` request."""
+        """Perform a `PATCH` request, takes the same options as `request`.
+
+        >>> res = await ua.patch('https://example.com/user/23', json={'name': 'sri'})
+        """
         return await self.request('PATCH', url, **options)
 
     async def post(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `POST` request."""
+        """Perform a `POST` request, takes the same options as `request`.
+
+        >>> res = await ua.post('https://example.com/user', json={'name': 'sri'})
+        >>> res = await ua.post('https://example.com/login', form={'user': 'sri', 'password': 's3cret'})
+        """
         return await self.request('POST', url, **options)
 
     async def put(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `PUT` request."""
+        """Perform a `PUT` request, takes the same options as `request`.
+
+        >>> res = await ua.put('https://example.com/user/23', json={'name': 'sri'})
+        """
         return await self.request('PUT', url, **options)
 
     async def query(self, url: str, **options: Unpack[RequestKwargs]) -> UserAgentResponse:
-        """Perform a `QUERY` request."""
+        """Perform a `QUERY` request, takes the same options as `request`.
+
+        >>> res = await ua.query('https://example.com/users', json={'name': 'sri'})
+        """
         return await self.request('QUERY', url, **options)
 
     async def request(
@@ -215,11 +326,20 @@ class UserAgent:
         stream: bool = False,
         with_jar: bool = True,
     ) -> UserAgentResponse:
-        """Perform an HTTP request, the body is read lazily if `stream` is enabled, and the cookie jar is not used if
-        `with_jar` is disabled.
+        """Perform an HTTP request.
 
-        >>> res = await ua.post('/search', form={'q': 'mojo'}, headers={'Accept': 'application/json'})
-        >>> res = await ua.post('/upload', form={'title': 'Hi'}, files={'file': Path('test.txt')})
+        The body is read lazily if `stream` is enabled, and the cookie jar is not used if `with_jar` is disabled.
+        Connection errors raise `UserAgentError`, but responses with error status codes do not.
+
+        >>> res = await ua.request('POST', '/search', form={'q': 'mojo'}, headers={'Accept': 'application/json'})
+        >>> res = await ua.request('PUT', '/file', body=b'Hello World!', auth='sri:s3cret')
+        >>> res = await ua.request('POST', '/upload', form={'title': 'Hi'}, files={'file': Path('test.txt')})
+
+        Stream a large response.
+
+        >>> res = await ua.request('GET', '/large.bin', stream=True)
+        >>> async for chunk in res:
+        ...     print(len(chunk))
         """
         options = RequestOptions(
             method=method.upper(), url=url, headers=dict(headers or {}), query=query,
@@ -413,8 +533,11 @@ def _is_shadowing(cookie: http.cookiejar.Cookie, old: http.cookiejar.Cookie) -> 
 def _redirect(
     request: httpx2.Request, response: httpx2.Response, replay: dict[str, Any] | None
 ) -> dict[str, Any] | None:
-    """Build the follow-up request for a redirect, `301`, `302` and `303` turn into `GET` without a body, while `307`
-    and `308` repeat the request (unless the body was streamed), and credentials are never forwarded."""
+    """Build the follow-up request for a redirect.
+
+    `301`, `302` and `303` turn into `GET` without a body, while `307` and `308` repeat the request (unless the body was
+    streamed), and credentials are never forwarded.
+    """
     status = response.status_code
     if status not in (301, 302, 303, 307, 308) or (location := response.headers.get('Location')) is None:
         return None

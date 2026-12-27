@@ -12,6 +12,8 @@ class Params:
     >>> params['foo'], params.get_all('foo')
     ('bar', ['bar', 'baz'])
     >>> params['foo'] = 'yada'
+    >>> str(params)
+    'foo=yada'
     >>> del params['foo']
     """
 
@@ -58,35 +60,70 @@ class Params:
         return urlencode(self._pairs)
 
     def append(self, name: str, value: str) -> 'Params':
-        """Append a value."""
+        """Append a value.
+
+        >>> str(Params('foo=bar').append('foo', 'ba&z'))
+        'foo=bar&foo=ba%26z'
+        """
         self._pairs.append((name, value))
         return self
 
     def get(self, name: str, default: str | None = None) -> str | None:
-        """Get the first value of a parameter."""
+        """Get the first value of a parameter.
+
+        >>> params = Params('foo=bar&foo=baz')
+        >>> params.get('foo')
+        'bar'
+        >>> params.get('yada', 'default')
+        'default'
+        """
         return next((value for key, value in self._pairs if key == name), default)
 
     def get_all(self, name: str) -> list[str]:
-        """Get all values of a parameter."""
+        """Get all values of a parameter.
+
+        >>> Params('foo=bar&foo=baz').get_all('foo')
+        ['bar', 'baz']
+        """
         return [value for key, value in self._pairs if key == name]
 
     def names(self) -> list[str]:
-        """Get the names of all parameters, without duplicates."""
+        """Get the names of all parameters, without duplicates.
+
+        >>> Params('foo=bar&foo=baz&bar=yada').names()
+        ['foo', 'bar']
+        """
         return list(dict.fromkeys(key for key, _ in self._pairs))
 
     def remove(self, name: str) -> 'Params':
-        """Remove all values of a parameter."""
+        """Remove all values of a parameter.
+
+        >>> str(Params('foo=bar&foo=baz&bar=yada').remove('foo'))
+        'bar=yada'
+        """
         self._pairs = [(key, value) for key, value in self._pairs if key != name]
         return self
 
     def without_empty(self) -> 'Params':
-        """Create a copy without empty values."""
+        """Create a copy without empty values.
+
+        >>> str(Params('foo=&bar=yada').without_empty())
+        'bar=yada'
+        """
         return Params((key, value) for key, value in self._pairs if value != '')
 
     def set(self, name: str, value: str) -> 'Params':
-        """Replace all values of a parameter."""
+        """Replace all values of a parameter.
+
+        >>> str(Params('foo=bar&foo=baz&bar=yada').set('foo', 'test'))
+        'bar=yada&foo=test'
+        """
         return self.remove(name).append(name, value)
 
     def to_dict(self) -> dict[str, str]:
-        """Convert parameters into a dictionary, the last value wins for duplicate names."""
+        """Convert parameters into a dictionary, the last value wins for duplicate names.
+
+        >>> Params('foo=bar&foo=baz&bar=yada').to_dict()
+        {'foo': 'baz', 'bar': 'yada'}
+        """
         return dict(self._pairs)

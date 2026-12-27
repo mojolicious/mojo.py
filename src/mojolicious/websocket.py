@@ -9,12 +9,21 @@ type Send = Callable[[Any], Awaitable[None]]
 
 
 class WebSocketClosed(Exception):
-    """WebSocket connection has been closed."""
+    """WebSocket connection has been closed.
+
+    >>> try:
+    ...     message = await ws.receive()
+    ... except WebSocketClosed as error:
+    ...     ctx.log.debug(f'WebSocket closed with status {error.code}')
+    """
 
     def __init__(self, code: int, reason: str = '') -> None:
         super().__init__(f'WebSocket closed with code {code}')
         self.code = code
+        """Status code the connection has been closed with."""
+
         self.reason = reason
+        """Reason the connection has been closed with."""
 
 
 class WebSocket:
@@ -29,9 +38,32 @@ class WebSocket:
 
     def __init__(self, receive: Receive, send: Send, *, json_mode: bool = False) -> None:
         self.close_code: int | None = None
+        """Status code the connection has been closed with, or `None` if it is still open.
+
+        >>> async for message in ws:
+        ...     ctx.log.debug(f'Message: {message}')
+        >>> ctx.log.debug(f'WebSocket closed with status {ws.close_code}')
+        """
+
         self.close_reason = ''
+        """Reason the connection has been closed with.
+
+        >>> ctx.log.debug(f'WebSocket closed: {ws.close_reason}')
+        """
+
         self.json_mode = json_mode
+        """Check if messages are encoded and decoded as JSON automatically.
+
+        >>> await ws.send({'hello': 'world'} if ws.json_mode else 'Hello World!')
+        """
+
         self.protocol: str | None = None
+        """Negotiated subprotocol, or `None` if there is none.
+
+        >>> ws = await ctx.accept(protocols=['v2.chat', 'v1.chat'])
+        >>> is_modern = ws.protocol == 'v2.chat'
+        """
+
         self._receive = receive
         self._send = send
 
@@ -40,18 +72,29 @@ class WebSocket:
 
     @property
     def is_closed(self) -> bool:
-        """Check if the connection has been closed."""
+        """Check if the connection has been closed.
+
+        >>> if not ws.is_closed:
+        ...     await ws.send('Are you still there?')
+        """
         return self.close_code is not None
 
     async def close(self, code: int = 1000, reason: str = '') -> None:
-        """Close the connection."""
+        """Close the connection.
+
+        >>> await ws.close()
+        >>> await ws.close(1003, 'Cannot accept data!')
+        """
         if self.is_closed:
             return
         if await self._transmit({'type': 'websocket.close', 'code': code, 'reason': reason}):
             await self._closed(code, reason)
 
     async def receive(self) -> Any:
-        """Wait for the next message, raises `WebSocketClosed` if the connection has been closed."""
+        """Wait for the next message, raises `WebSocketClosed` if the connection has been closed.
+
+        >>> message = await ws.receive()
+        """
         while True:
             if self.is_closed:
                 raise WebSocketClosed(self.close_code or 1005, self.close_reason)
@@ -70,7 +113,19 @@ class WebSocket:
                 raise WebSocketClosed(1007, 'Invalid JSON') from None
 
     async def send(self, message: Any) -> None:
-        """Send a message, strings are sent as text frames and bytes as binary frames, or anything in JSON mode."""
+        r"""Send a message.
+
+        Strings are sent as text frames and bytes as binary frames, or anything in JSON mode. Raises `WebSocketClosed`
+        if the connection has been closed.
+
+        >>> await ws.send('I ♥ Mojolicious!')
+        >>> await ws.send(b'\x00\x01\x02')
+
+        With JSON mode.
+
+        >>> ws = await ctx.accept(json=True)
+        >>> await ws.send({'test': [1, 2, 3]})
+        """
         if self.is_closed:
             raise WebSocketClosed(self.close_code or 1005, self.close_reason)
         if self.json_mode:

@@ -29,13 +29,38 @@ CHUNK_SIZE = 64 * 1024
 
 
 class Upload:
-    """File uploaded with a `multipart/form-data` request."""
+    """File uploaded with a `multipart/form-data` request.
+
+    >>> upload = await ctx.req.upload('avatar')
+    >>> if upload is not None:
+    ...     await upload.save(ctx.home / 'uploads' / 'avatar.png')
+    """
 
     def __init__(self, name: str, filename: str, content_type: str) -> None:
         self.name = name
+        """Name of the form field.
+
+        >>> names = [upload.name async for upload in ctx.req.files()]
+        """
+
         self.filename = filename
+        """Name of the file, it comes from the client and should not be trusted.
+
+        >>> ctx.log.debug(f'Received {upload.filename}')
+        """
+
         self.content_type = content_type
+        """MIME type of the file, it comes from the client and should not be trusted.
+
+        >>> is_image = upload.content_type.startswith('image/')
+        """
+
         self.size = 0
+        """Size of the file in bytes.
+
+        >>> ctx.log.debug(f'Received {upload.size} bytes')
+        """
+
         # Closed together with the body, after the request has been handled
         self._file: SpooledTemporaryFile[bytes] = SpooledTemporaryFile(max_size=UPLOAD_MEMORY_LIMIT)  # noqa: SIM115
 
@@ -43,15 +68,24 @@ class Upload:
         return f'Upload(name={self.name!r}, filename={self.filename!r}, size={self.size})'
 
     def close(self) -> None:
-        """Delete the temporary file, this happens automatically after the request has been handled."""
+        """Delete the temporary file, this happens automatically after the request has been handled.
+
+        >>> upload.close()
+        """
         self._file.close()
 
     async def read(self) -> bytes:
-        """Read the whole upload into memory."""
+        """Read the whole upload into memory.
+
+        >>> content = await upload.read()
+        """
         return await asyncio.to_thread(_read_all, self._file)
 
     async def save(self, path: str | Path) -> None:
-        """Save the upload to a file."""
+        """Save the upload to a file.
+
+        >>> await upload.save(ctx.home / 'uploads' / 'avatar.png')
+        """
         await asyncio.to_thread(_copy_to, self._file, Path(path))
 
     def _write(self, data: bytes) -> None:
@@ -60,14 +94,44 @@ class Upload:
 
 
 class Body:
-    """HTTP message body with headers and a stream of content chunks that can be consumed once."""
+    """HTTP message body with headers and a stream of content chunks that can be consumed once.
+
+    >>> async for chunk in ctx.req:
+    ...     ctx.log.debug(f'Received {len(chunk)} bytes')
+    """
 
     def __init__(self, headers: Headers, stream: AsyncIterator[bytes]) -> None:
         self.auto_decompress = True
+        """Decompress bodies with `gzip` content encoding automatically, enabled by default for requests.
+
+        The content of user agent responses has always been decompressed already.
+
+        >>> ctx.req.auto_decompress = False
+        >>> compressed = await ctx.req.buffer()
+        """
+
         self.headers = headers
+        """HTTP headers.
+
+        >>> headers = ctx.req.headers.to_dict()
+        """
+
         # Many tiny fields cost far more memory and CPU than their size suggests
         self.max_form_parts: int | None = 1000
+        """Maximum number of form fields and uploads, defaults to `1000`, use `None` for no limit.
+
+        >>> ctx.req.max_form_parts = 5000
+        """
+
         self.max_message_size: int | None = None
+        """Maximum size of the body in bytes, after decompression.
+
+        Defaults to the value of `app.max_request_size` for requests, and to the `max_response_size` of the user agent
+        for responses.
+
+        >>> ctx.req.max_message_size = 1024**3
+        """
+
         # Responses without a body, like for HEAD requests, still have the "Content-Length" of the full body
         self._is_empty = False
         self._stream = stream
@@ -82,14 +146,20 @@ class Body:
         return self._chunks()
 
     async def close(self) -> None:
-        """Release resources, like the temporary files of uploads."""
+        """Release resources, like the temporary files of uploads.
+
+        >>> await res.close()
+        """
         for upload in self._uploads or []:
             upload.close()
         if self._spool is not None:
             self._spool.close()
 
     async def buffer(self) -> bytes:
-        """Read the whole body into memory, the result is cached so it can be read again."""
+        """Read the whole body into memory, the result is cached so it can be read again.
+
+        >>> content = await ctx.req.buffer()
+        """
         if self._buffer is None:
             if (spool := self._spool) is not None:
                 self._buffer = await asyncio.to_thread(_read_all, spool)
@@ -98,28 +168,50 @@ class Body:
         return self._buffer
 
     async def files(self) -> AsyncIterator[Upload]:
-        """Iterate over the file uploads of a `multipart/form-data` body."""
+        """Iterate over the file uploads of a `multipart/form-data` body.
+
+        >>> async for upload in ctx.req.files():
+        ...     await upload.save(ctx.home / 'uploads' / f'{upload.name}.bin')
+        """
         await self._parse_form()
         for upload in self._uploads or []:
             yield upload
 
     async def form(self) -> Params:
-        """Get the form parameters from an `application/x-www-form-urlencoded` or `multipart/form-data` body."""
+        """Get the form parameters from an `application/x-www-form-urlencoded` or `multipart/form-data` body.
+
+        >>> form = await ctx.req.form()
+        >>> name = form.get('name')
+        """
         await self._parse_form()
         return self._form if self._form is not None else Params()
 
     def get(self, name: str) -> str | None:
-        """Get a header value."""
+        """Get a header value, multiple values are joined with commas.
+
+        >>> agent = ctx.req.get('User-Agent')
+        """
         return self.headers.get(name)
 
     async def html(self) -> 'DOM':
-        """Parse the body as HTML."""
+        """Parse the body as HTML.
+
+        >>> dom = await res.html()
+        >>> title = dom.at('title').text()
+        >>> headings = [heading.text() for heading in dom.find('h1, h2, h3')]
+        """
         from mojolicious.dom import DOM
 
         return DOM(await self.text())
 
     async def json(self) -> Any:
-        """Parse the body as JSON."""
+        """Parse the body as JSON.
+
+        Invalid JSON in requests results in a `400` response, and in responses raises `UserAgentError`.
+
+        >>> data = await ctx.req.json()
+        >>> name = data['name']
+        """
         content = await self.buffer()
         try:
             return json.loads(content)
@@ -128,7 +220,10 @@ class Body:
             raise self._invalid('JSON') from error
 
     async def save(self, path: str | Path) -> None:
-        """Save the body to a file, without reading all of it into memory."""
+        """Save the body to a file, without reading all of it into memory.
+
+        >>> await res.save('/home/sri/mojo.tar.gz')
+        """
         if (spool := self._spool) is not None and self._buffer is None:
             return await asyncio.to_thread(_copy_to, spool, Path(path))
         target = await asyncio.to_thread(Path(path).open, 'wb')
@@ -139,29 +234,50 @@ class Body:
             target.close()
 
     def set(self, name: str, value: str) -> 'Body':
-        """Set a header value."""
+        """Set a header value.
+
+        >>> res.set('X-Test', 'works')
+        """
         self.headers.set(name, value)
         return self
 
     async def text(self, charset: str = 'utf-8') -> str:
-        """Decode the body as text."""
+        """Decode the body as text, characters that cannot be decoded are replaced.
+
+        >>> text = await ctx.req.text()
+        >>> text = await ctx.req.text('iso-8859-1')
+        """
         return (await self.buffer()).decode(charset, errors='replace')
 
     async def upload(self, name: str) -> Upload | None:
-        """Get a file upload by form field name."""
+        """Get a file upload by form field name, or `None` if there is none.
+
+        >>> upload = await ctx.req.upload('avatar')
+        >>> content = await upload.read()
+        """
         async for upload in self.files():
             if upload.name == name:
                 return upload
         return None
 
     async def xml(self) -> 'DOM':
-        """Parse the body as XML."""
+        """Parse the body as XML.
+
+        >>> dom = await res.xml()
+        >>> titles = [title.text() for title in dom.find('item > title')]
+        """
         from mojolicious.dom import DOM
 
         return DOM(await self.text(), xml=True)
 
     async def yaml(self) -> Any:
-        """Parse the body as YAML."""
+        """Parse the body as YAML.
+
+        Invalid YAML in requests results in a `400` response, and in responses raises `UserAgentError`.
+
+        >>> data = await ctx.req.yaml()
+        >>> name = data['name']
+        """
         content = await self.buffer()
         try:
             return yaml_load(content)

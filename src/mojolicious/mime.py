@@ -7,7 +7,12 @@ _ACCEPT_RE = re.compile(r'^\s*([^,;\s]+)\s*(?:;\s*q\s*=\s*(\d+(?:\.\d+)?))?')
 
 
 class Mime:
-    """Map file extensions to MIME types and detect formats from `Accept` headers."""
+    """Map file extensions to MIME types and detect formats from `Accept` headers.
+
+    >>> app.mime.custom['twt'] = 'text/tweet'
+    >>> app.mime.ext_type('twt')
+    'text/tweet'
+    """
 
     def __init__(self) -> None:
         # Only use the built-in table, system files would make results differ between machines
@@ -20,9 +25,17 @@ class Mime:
             'xml': 'application/xml',
             'yaml': 'text/yaml; charset=utf-8',
         }
+        """MIME types by file extension, they take precedence over the built-in ones.
+
+        >>> app.mime.custom['foo'] = 'text/foo; charset=utf-8'
+        """
 
     def detect(self, accept: str) -> list[str]:
-        """Detect file extensions from an `Accept` header, sorted by quality."""
+        """Detect file extensions from an `Accept` header, sorted by quality.
+
+        >>> Mime().detect('application/xml;q=0.1, application/json, text/html;q=0.9')
+        ['json', 'html', 'xml']
+        """
         types: list[tuple[float, int, str]] = []
         for index, part in enumerate(accept.split(',')):
             if (match := _ACCEPT_RE.match(part)) is not None:
@@ -41,7 +54,11 @@ class Mime:
         return exts
 
     def ext_type(self, ext: str) -> str | None:
-        """Get the MIME type for a file extension."""
+        """Get the MIME type for a file extension, or `None` if it is unknown.
+
+        >>> Mime().ext_type('png'), Mime().ext_type('txt')
+        ('image/png', 'text/plain; charset=utf-8')
+        """
         if ext in self.custom:
             return self.custom[ext]
         return self._types.guess_type(f'file.{ext}', strict=False)[0]

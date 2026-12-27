@@ -45,23 +45,59 @@ class Router(Route):
         super().__init__()
         self.root = self
         self.cache: Cache[Plan] | None = Cache()
+        """Routing cache, disabled automatically if there are routes with conditions.
+
+        >>> app.router.cache = None
+        """
+
         self.conditions: dict[str, Condition] = {}
+        """Registered conditions.
+
+        >>> sorted(app.router.conditions)
+        ['agent', 'headers', 'host']
+        """
+
         self.namespaces: list[str] = []
+        """Packages to load controllers from.
+
+        >>> app.router.namespaces.append('myapp.controllers')
+        """
+
         self.types: dict[str, PlaceholderType] = {'num': r'[0-9]+'}
+        """Registered placeholder types.
+
+        >>> app.router.types['num']
+        '[0-9]+'
+        """
+
         self._lookup_index: dict[str, Route] | None = None
 
     def add_condition(self, name: str, fn: Condition) -> 'Router':
-        """Register a condition."""
+        """Register a condition for `requires()`.
+
+        It gets the context and the value passed to `requires()`, and returns `True` if the route can match.
+
+        >>> app.router.add_condition('secure', lambda ctx, value: ctx.req.is_secure is value)
+        >>> app.get('/account').requires(secure=True).to('account#show')
+        """
         self.conditions[name] = fn
         return self
 
     def add_type(self, name: str, value: PlaceholderType) -> 'Router':
-        """Register a placeholder type."""
+        """Register a placeholder type, which can be a regular expression or a list of alternatives.
+
+        >>> app.router.add_type('lower', r'[a-z]+')
+        >>> app.router.add_type('role', ['admin', 'guest'])
+        >>> app.get('/user/<name:lower>/<role:role>').to('user#show')
+        """
         self.types[name] = value
         return self
 
     async def dispatch(self, ctx: 'Context') -> bool:
-        """Dispatch a request to the actions of the matching routes."""
+        """Dispatch a request to the actions of the matching routes, returns `False` if there are none.
+
+        >>> found = await app.router.dispatch(ctx)
+        """
         plan = await self._get_plan(ctx)
         if plan is None:
             return False
@@ -87,8 +123,12 @@ class Router(Route):
         return True
 
     def load_action(self, controller: str, action: str) -> Callable[..., Any]:
-        """Load an action function from a controller module in one of the namespaces, only public functions defined
-        in the module itself can be actions."""
+        """Load an action function from a controller module in one of the namespaces.
+
+        Only public functions defined in the module itself can be actions.
+
+        >>> action = app.router.load_action('user', 'show')
+        """
         module_name = controller.replace('/', '.')
         for namespace in self.namespaces:
             try:
@@ -105,14 +145,24 @@ class Router(Route):
         raise LookupError(f'Controller "{controller}" does not exist')
 
     def lookup(self, name: str) -> Route | None:
-        """Find a route by name, custom names take precedence over default names. All names are cached by the
-        first lookup, because routes are final once the application has started handling requests."""
+        """Find a route by name, custom names take precedence over default names.
+
+        All names are cached by the first lookup, because routes are final once the application has started handling
+        requests.
+
+        >>> route = app.get('/user/:id').name('show_user')
+        >>> app.router.lookup('show_user') is route
+        True
+        """
         if self._lookup_index is None:
             self._lookup_index = self._build_lookup_index()
         return self._lookup_index.get(name)
 
     async def plot(self, method: str, path: str, *, websocket: bool, ctx: 'Context | None' = None) -> Plan | None:
-        """Plan the dispatch of a request."""
+        """Plan the dispatch of a request, returns `None` if there is no matching route.
+
+        >>> plan = await app.router.plot('GET', '/user/23', websocket=False)
+        """
         plan = Plan()
         for child in self.children:
             if await self._walk(plan, child, method, path, websocket, ctx):

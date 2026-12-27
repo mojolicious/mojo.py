@@ -48,35 +48,81 @@ class Pattern:
     """
 
     unparsed: str = ''
+    """Normalized version of the pattern that has been parsed.
+
+    >>> Pattern('user//:id/').unparsed
+    '/user/:id'
+    """
+
     constraints: dict[str, PlaceholderType] = field(default_factory=dict[str, PlaceholderType])
+    """Regular expressions or alternatives for placeholders.
+
+    >>> Pattern('/user/:id', constraints={'id': r'[0-9]+'}).match('/user/sri', is_endpoint=True) is None
+    True
+    """
+
     defaults: dict[str, Any] = field(default_factory=dict[str, Any])
+    """Default values, placeholders that have one are optional.
+
+    >>> Pattern('/user/:id', defaults={'id': 23}).match('/user', is_endpoint=True)
+    {'id': 23}
+    """
+
     types: dict[str, PlaceholderType] = field(default_factory=dict[str, PlaceholderType])
+    """Placeholder types.
+
+    >>> Pattern('/user/<id:num>', types={'num': r'[0-9]+'}).match('/user/23', is_endpoint=True)
+    {'id': '23'}
+    """
+
     placeholders: list[str] = field(default_factory=list[str], init=False)
+    """Names of all placeholders.
+
+    >>> Pattern('/:controller/:action').placeholders
+    ['controller', 'action']
+    """
+
     _ast: list[_Token] = field(default_factory=list[_Token], init=False, repr=False)
     # Named groups, so capture groups in constraints and types cannot shift the values of other placeholders
     _groups: dict[str, str] = field(default_factory=dict[str, str], init=False, repr=False)
     # Regular expression before optimization
     _source: str = field(default='', init=False, repr=False)
     regex: re.Pattern[str] | None = field(default=None, init=False, repr=False)
+    """Compiled regular expression, `None` until the pattern has been used for the first time."""
 
     def __post_init__(self) -> None:
         self.parse(self.unparsed)
 
     def describe(self, *, is_endpoint: bool) -> str:
-        """Regular expression the pattern compiles to, without the names of the internal groups, for humans."""
+        """Get the regular expression the pattern compiles to, without the names of the internal groups, for humans.
+
+        >>> Pattern('/user/:id').describe(is_endpoint=True)
+        '/user/([^/.]+)'
+        """
         if self.regex is None:
             self.regex = self._compile(is_endpoint)
         return re.sub(r'\(\?P<(?:p\d+|ext)>', '(', self._source)
 
     def match(self, path: str, *, is_endpoint: bool) -> dict[str, Any] | None:
-        """Match the whole path and return the captured placeholder values."""
+        """Match the whole path and return the captured placeholder values, or `None` if it does not match.
+
+        >>> Pattern('/test/:name').match('/test/sebastian', is_endpoint=True)
+        {'name': 'sebastian'}
+        >>> Pattern('/test/:name').match('/foo', is_endpoint=True) is None
+        True
+        """
         result = self.match_partial(path, is_endpoint=is_endpoint)
         if result is None or result.remainder not in ('', '/'):
             return None
         return result.captures
 
     def match_partial(self, path: str, *, is_endpoint: bool) -> Match | None:
-        """Match the start of a path and return the captured placeholder values together with the remainder."""
+        """Match the start of a path and return the captured placeholder values together with the remainder.
+
+        >>> match = Pattern('/user/:id').match_partial('/user/23/edit', is_endpoint=False)
+        >>> match.captures, match.remainder
+        ({'id': '23'}, '/edit')
+        """
         if self.regex is None:
             self.regex = self._compile(is_endpoint)
         if (match := self.regex.match(path)) is None:
@@ -89,7 +135,11 @@ class Pattern:
         return Match(captures, path[match.end() :])
 
     def parse(self, path: str) -> 'Pattern':
-        """Parse a pattern."""
+        """Parse a pattern.
+
+        >>> Pattern().parse('/user/:id').placeholders
+        ['id']
+        """
         self.unparsed = re.sub(r'/$', '', re.sub(r'^/*|/+', '/', path))
         self.placeholders = []
         self._ast = []
@@ -98,8 +148,15 @@ class Pattern:
         return self
 
     def render(self, values: dict[str, Any], *, is_endpoint: bool) -> str:
-        """Render the pattern into an escaped path with placeholder values, only wildcard placeholders can contain
-        slashes."""
+        """Render the pattern into an escaped path with placeholder values.
+
+        Only wildcard placeholders can contain slashes.
+
+        >>> Pattern('/user/:id').render({'id': 24}, is_endpoint=True)
+        '/user/24'
+        >>> Pattern('/test/:id').render({'id': 'a/b'}, is_endpoint=True)
+        '/test/a%2Fb'
+        """
         optional = values.get('ext') is None
         parts: list[str] = []
         for token in self._ast:
