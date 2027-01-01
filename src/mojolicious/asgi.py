@@ -195,6 +195,19 @@ async def _lifespan(app: 'App', receive: Receive, send: Send) -> None:
             return
 
 
+async def reverse_proxy(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Use the address and protocol from the `X-Forwarded-For` and `X-Forwarded-Proto` headers."""
+    if scope['type'] != 'lifespan':
+        headers = Headers((name.decode('latin-1'), value.decode('latin-1')) for name, value in scope['headers'])
+        scope = {**scope}
+        # Only the last address has been added by the reverse proxy, all others can be chosen by the client
+        if address := (headers.get('X-Forwarded-For') or '').split(',')[-1].strip():
+            scope['client'] = (address, 0)
+        if (headers.get('X-Forwarded-Proto') or '').lower() == 'https':
+            scope['scheme'] = 'wss' if scope['type'] == 'websocket' else 'https'
+    await app(scope, receive, send)
+
+
 async def startup(app: 'App') -> None:
     """Start the application like the ASGI lifespan protocol does, errors are not caught."""
     setup_logging()

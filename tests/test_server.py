@@ -290,7 +290,7 @@ async def get_cookies(ctx):
             wait_for(lambda: port_open(port), 'server')
 
             async def request() -> str:
-                headers = {'X-Forwarded-For': '1.2.3.4', 'X-Forwarded-Proto': 'https'}
+                headers = {'X-Forwarded-For': '6.6.6.6, 1.2.3.4', 'X-Forwarded-Proto': 'https'}
                 async with UserAgent() as ua:
                     return await (await ua.get(f'http://127.0.0.1:{port}/', headers=headers)).text()
 

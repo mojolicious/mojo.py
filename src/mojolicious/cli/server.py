@@ -128,6 +128,8 @@ async def run(app: 'App', args: list[str]) -> None:
         app.log.setLevel(LEVELS[options.level])
         # Worker processes import the application again
         os.environ['MOJO_LOG_LEVEL'] = options.level
+    if options.proxy:
+        os.environ['MOJO_REVERSE_PROXY'] = '1'
     try:
         listen = [Listen.parse(url) for url in options.listen or ['http://*:3000']]
     except ValueError as error:
@@ -137,9 +139,8 @@ async def run(app: 'App', args: list[str]) -> None:
         raise SystemExit('--requests can only be used with --workers')
 
     settings: dict[str, Any] = {
-        'forwarded_allow_ips': '*' if options.proxy else None,
-        # Uvicorn would otherwise trust forwarded headers from localhost, like a reverse proxy that passes them through
-        'proxy_headers': options.proxy,
+        # Uvicorn would use the first address of the "X-Forwarded-For" header, which can be chosen by the client
+        'proxy_headers': False,
         'http': 'mojolicious.debug:DebugHTTPProtocol' if server_debug() else 'auto',
         'limit_max_requests': options.requests,
         'log_level': 'warning',

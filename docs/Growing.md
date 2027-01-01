@@ -476,7 +476,7 @@ async def logout(ctx):
 
 
 INDEX = """
-{% call tags.form_for('index') %}
+{% call tags.form_for('index', method='POST') %}
   {% if ctx.req.method == 'POST' %}<b>Wrong name or password, please try again.</b><br>{% endif %}
   Name:<br>
   {{ tags.text_field('user') }}<br>
@@ -531,7 +531,7 @@ Views are our view layer, and usually bound to controllers, so they get moved fr
 ```html+jinja
 {# views/login/index.html.jinja #}
 {% set layout = 'default' %}
-{% call tags.form_for('index') %}
+{% call tags.form_for('index', method='POST') %}
   {% if ctx.req.method == 'POST' %}<b>Wrong name or password, please try again.</b><br>{% endif %}
   Name:<br>
   {{ tags.text_field('user') }}<br>

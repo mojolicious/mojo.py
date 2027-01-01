@@ -508,9 +508,13 @@ class DOM:
         if not isinstance(node := self._node, ParentNode):
             _value(node).value = str(content)
             return self
+        # The content can be this element or one of its ancestors, so it has to be copied first
+        children = list(self._parse(content).children)
         for child in list(node.children):
             child.detach()
-        return self.append_content(content)
+        for child in children:
+            node.append_child(_unraw(child, node))
+        return self
 
     def strip(self) -> None:
         """Remove this element while preserving its content.

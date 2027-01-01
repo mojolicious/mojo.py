@@ -975,6 +975,12 @@ def test_replace_element_content():
     assert str(dom) == '<div>foo<p>bar</p>bar</div>'
     dom.at('p').replace_content(DOM('text'))
     assert str(dom) == '<div>foo<p>text</p>bar</div>'
+    dom = DOM('<div><p><b>foo</b></p></div>')
+    dom.at('p').replace_content(dom.find('p')[0])
+    assert str(dom) == '<div><p><p><b>foo</b></p></p></div>'
+    dom = DOM('<div><p>foo</p></div>')
+    dom.at('p').replace_content(dom.find('div')[0])
+    assert str(dom) == '<div><p><div><p>foo</p></div></p></div>'
     dom = DOM('<div>foo</div><div>bar</div>')
     for div in dom.find('div'):
         div.replace_content('<p>test</p>')

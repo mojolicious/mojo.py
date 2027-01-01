@@ -472,6 +472,31 @@ class TestMiddleware:
         sent = asgi(app, http_scope('/'), [{'type': 'http.request'}])
         assert [value for name, value in sent[0]['headers'] if name == b'x-order'] == [b'last', b'inner', b'outer']
 
+    def test_reverse_proxy(self, monkeypatch):
+        monkeypatch.setenv('MOJO_REVERSE_PROXY', '1')
+        addresses = []
+
+        def address_middleware(asgi_app):
+            async def middleware(scope, receive, send):
+                addresses.append(scope['client'][0])
+                await asgi_app(scope, receive, send)
+
+            return middleware
+
+        app = App()
+
+        @app.websocket('/ws')
+        async def ws(ctx):
+            addresses.append(ctx.req.ip)
+            addresses.append(ctx.req.protocol)
+
+        app.middleware(address_middleware)
+        headers = [(b'x-forwarded-for', b'6.6.6.6'), (b'x-forwarded-for', b'1.2.3.4'), (b'x-forwarded-proto', b'https')]
+        scope = {'type': 'websocket', 'path': '/ws', 'query_string': b'', 'headers': headers,
+                 'client': ('127.0.0.1', 1234)}  # fmt: skip
+        asgi(app, scope, [{'type': 'websocket.connect'}])
+        assert addresses == ['1.2.3.4', '1.2.3.4', 'https']
+
     def test_lifespan(self):
         app = App()
         events = []

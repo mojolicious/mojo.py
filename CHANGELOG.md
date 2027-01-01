@@ -3,6 +3,13 @@
 
 ## v0.0.7 (unreleased)
 
+### Bug Fixes
+
+  * Fixed a security issue where clients could choose their own IP address with the `X-Forwarded-For` header, if the
+    server was started with `--proxy`.
+  * Fixed `dom.replace_content()` losing content if it was the element itself or one of its ancestors.
+  * Fixed the login form in the Growing guide to not send passwords in the URL.
+
 ## v0.0.6 (2026-12-27)
 
 ### Features

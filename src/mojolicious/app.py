@@ -232,12 +232,14 @@ class App:
            $ uvicorn myapp:app
         """
         if (asgi := self._asgi) is None:
-            from mojolicious.asgi import handle
+            from mojolicious.asgi import handle, reverse_proxy
 
             asgi = partial(handle, self)
             # The first middleware is the outermost, so it sees requests first, like with Plack::Builder in Perl
             for middleware, args, options in reversed(self._middleware):
                 asgi = middleware(asgi, *args, **options)
+            if os.environ.get('MOJO_REVERSE_PROXY', '') not in ('', '0'):
+                asgi = partial(reverse_proxy, asgi)
             self._asgi = asgi
         await asgi(scope, receive, send)
 
